@@ -2,12 +2,17 @@ import re
 
 def parse_logfile(filename1, filename2):
 	results = []
+	sol1 = []
+	sol2 = []
+	inv = []
 	problem_re = re.compile(r"read problem </scratch/htc/jholly/scip/check/IP/miplib2017-benchmark/(.+?)\.mps\.gz>")
 	presolver_re = re.compile(r"\(\s*([0-9]*\.?[0-9]+)s\)\s*MILP presolver", re.IGNORECASE)
 	nothing_re = re.compile(r"found nothing")
 	changes_re = re.compile(r"(\d+) aggregations, (\d+) fixings, (\d+) bound changes")
-	propclique_re = re.compile(r"(\d+) probed Variables")
+	propclique_re = re.compile(r"(\d+) Cliques with (\d+) probed Variables")
 	propnorm_re = re.compile(r"(\d+) variables found")
+	sol1_re = re.compile(r"Primal Bound")
+	sol2_re = re.compile(r" solutions")
 
 	with open(filename1, "r") as f:
 		lines1 = f.readlines()
@@ -24,7 +29,7 @@ def parse_logfile(filename1, filename2):
 			props = 0
 			while i < len(lines1) and not presolver_re.search(lines1[i]):
 				if propclique_re.search( lines1[i] ) :
-					props += int( propclique_re.search( lines1[i] ).group(1) )
+					props += int( propclique_re.search( lines1[i] ).group(1) ) + int( propclique_re.search( lines1[i] ).group(2) ) 
 				if propnorm_re.search( lines1[i] ) :
 					props += 2 * int( propnorm_re.search( lines1[i] ).group(1) )
 				i += 1
@@ -40,6 +45,16 @@ def parse_logfile(filename1, filename2):
 						if match_changes:
 							z, v, w = map(int, match_changes.groups())
 							results.append([X, Y, v, z, w, props])
+			while i < len(lines1) :
+				if ( sol1_re.search(lines1[i]) and sol2_re.search(lines1[i]) ) :
+					sol1.append(lines1[i])
+					if "solving was interrupted" in lines1[i-3] :
+						inv.append(0)
+					else :
+						inv.append(1)		
+					break
+				else :
+					i += 1
 		i += 1
 	i = 0
 	instance = 0
@@ -52,7 +67,7 @@ def parse_logfile(filename1, filename2):
 			props = 0
 			while i < len(lines2) and not presolver_re.search(lines2[i]):
 				if propclique_re.search( lines2[i] ) :
-					props += int( propclique_re.search( lines2[i] ).group(1) )
+					props += int( propclique_re.search( lines2[i] ).group(1) ) + int( propclique_re.search( lines2[i] ).group(2) )
 				if propnorm_re.search( lines2[i] ) :
 					props += 2 * int( propnorm_re.search( lines2[i] ).group(1) )
 				i += 1
@@ -63,6 +78,15 @@ def parse_logfile(filename1, filename2):
 
 					if i < len(lines2) and nothing_re.search(lines2[i]) :
 						results[instance] += [Y, 0, 0, 0, props]
+						while i < len(lines2) :
+							if ( sol1_re.search(lines2[i]) and sol2_re.search(lines2[i]) ) :
+								sol2.append(lines2[i])
+								if "solving was interrupted" in lines2[i-3] :
+									inv[instance-1] == 0
+
+								break
+							else :
+								i += 1
 						i=0
 						instance+=1
 					elif i < len(lines2) :
@@ -71,7 +95,16 @@ def parse_logfile(filename1, filename2):
 							z, v, w = map(int, match_changes.groups())
 							results[instance] += [Y, v, z, w, props]
 							instance+=1
+							while i < len(lines2) :
+								if ( sol1_re.search(lines2[i]) and sol2_re.search(lines2[i]) ) :
+									sol2.append(lines2[i])
+									if "solving was interrupted" in lines2[i-3] :
+										inv[instance-1] == 0
+									break
+								else :
+									i += 1
 							i=0
+
 							
 		i += 1
 
@@ -81,35 +114,109 @@ def parse_logfile(filename1, filename2):
 		if results[i][2] == results[i][7] and results[i][3] == results[i][8] and results[i][4] == results[i][9] and ( ( ( results[i][1] + 0.0001 ) /( results[i][6] + 0.0001 ) < 1.05 and ( results[i][6] + 0.0001 ) / (results[i][1] + 0.0001) < 1.05 ) or ( results[i][6] - results[i][1] < 0.2 and results[i][6] - results[i][1] > -0.2 ) ) :
 			i += 1
 			continue
-		if len(results[i][0]) > 7 :
-			outputstring += results[i][0][:7] + r"\dots"
+		if len(results[i][0]) > 11  and False :
+			outputstring += results[i][0][:8] + r"\dots"
 		else : 
 			outputstring += results[i][0]
 		outputstring += " & "
 		outputstring += str(results[i][1])
 		outputstring += " & "
+		outputstring += str(results[i][6])
+		outputstring += " & "
 		outputstring += str(results[i][2])
+		outputstring += " & "
+		outputstring += str(results[i][7])
 		outputstring += " & "
 		outputstring += str(results[i][3])
 		outputstring += " & "
+		outputstring += str(results[i][8])
+		outputstring += " & "
 		outputstring += str(results[i][4])
+		outputstring += " & "
+		outputstring += str(results[i][9])
 		outputstring += " & "
 		#outputstring += str( round( ( results[i][2] + results[i][3] + results[i][4] ) / results[i][5], 1 ) )
 		outputstring += str(  results[i][5] )
 		outputstring += " & "
-		outputstring += str(results[i][6])
-		outputstring += " & "
-		outputstring += str(results[i][7])
-		outputstring += " & "
-		outputstring += str(results[i][8])
-		outputstring += " & "
-		outputstring += str(results[i][9])
-		outputstring += " & "
 		#outputstring += str( round( ( results[i][7] + results[i][8] + results[i][9] ) / results[i][10], 1 ) )
 		outputstring += str( results[i][10] )
+		outputstring += " & "
+		if results[i][1] == 0 : 
+			outputstring += "-"
+		else :
+			outputstring += str( int( round( ( results[i][5] ) / results[i][1], 0 ) ) )
+		outputstring += " & "
+		if results[i][6] == 0 : 
+			outputstring += "-"
+		else :
+			outputstring += str(  int ( round( ( results[i][10] ) / results[i][6], 0 ) ) )
+		outputstring += " & "
+		outputstring += str(  round( ( results[i][2] + results[i][3] + results[i][4] ) / results[i][5], 1 ) )
+		outputstring += " & "
+		outputstring += str(  round( ( results[i][7] + results[i][8] + results[i][9] ) / results[i][10], 1 ) )
 		outputstring += " \\\\ \n"
 		i += 1
 	print( outputstring )
+	if sol1 == sol2 :
+		print("Sols equal")
+	else :
+		i = 0
+		while i < len(sol1) :
+			if sol1[i] != sol2[i] and inv[i] == 1 :
+				print("")
+				print(results[i][0])
+				print(sol1[i])
+				print(sol2[i])
+				print("")
+			i += 1
+	i = 0
+	outstringplot = ""
+	while i < len(results) :
+		if results[i][2] == results[i][7] and results[i][3] == results[i][8] and results[i][4] == results[i][9] and ( ( ( results[i][1] + 0.0001 ) /( results[i][6] + 0.0001 ) < 1.05 and ( results[i][6] + 0.0001 ) / (results[i][1] + 0.0001) < 1.05 ) or ( results[i][6] - results[i][1] < 0.2 and results[i][6] - results[i][1] > -0.2 ) ) :
+			i += 1
+			continue
+		outstringplot += str(results[i][2])
+		outstringplot += "    "
+		outstringplot += str(results[i][7])
+		outstringplot += "\\\\ \n"
+		i += 1
+	print(outstringplot)
+	i = 0
+	outstringplot = "\nFixings:\n"
+	while i < len(results) :
+		if results[i][2] == results[i][7] and results[i][3] == results[i][8] and results[i][4] == results[i][9] and ( ( ( results[i][1] + 0.0001 ) /( results[i][6] + 0.0001 ) < 1.05 and ( results[i][6] + 0.0001 ) / (results[i][1] + 0.0001) < 1.05 ) or ( results[i][6] - results[i][1] < 0.2 and results[i][6] - results[i][1] > -0.2 ) ) :
+			i += 1
+			continue
+		outstringplot += str(results[i][2])
+		outstringplot += "    "
+		outstringplot += str(results[i][7])
+		outstringplot += "\\\\ \n"
+		i += 1
+	print(outstringplot)
+	i = 0
+	outstringplot = "\nBoundchanges:\n"
+	while i < len(results) :
+		if results[i][2] == results[i][7] and results[i][3] == results[i][8] and results[i][4] == results[i][9] and ( ( ( results[i][1] + 0.0001 ) /( results[i][6] + 0.0001 ) < 1.05 and ( results[i][6] + 0.0001 ) / (results[i][1] + 0.0001) < 1.05 ) or ( results[i][6] - results[i][1] < 0.2 and results[i][6] - results[i][1] > -0.2 ) ) :
+			i += 1
+			continue
+		outstringplot += str(results[i][3])
+		outstringplot += "    "
+		outstringplot += str(results[i][8])
+		outstringplot += "\\\\ \n"
+		i += 1
+	print(outstringplot)
+	i = 0
+	outstringplot = "\nSubs:\n"
+	while i < len(results) :
+		if results[i][2] == results[i][7] and results[i][3] == results[i][8] and results[i][4] == results[i][9] and ( ( ( results[i][1] + 0.0001 ) /( results[i][6] + 0.0001 ) < 1.05 and ( results[i][6] + 0.0001 ) / (results[i][1] + 0.0001) < 1.05 ) or ( results[i][6] - results[i][1] < 0.2 and results[i][6] - results[i][1] > -0.2 ) ) :
+			i += 1
+			continue
+		outstringplot += str(results[i][4])
+		outstringplot += "    "
+		outstringplot += str(results[i][9])
+		outstringplot += "\\\\ \n"
+		i += 1
+	print(outstringplot)
 	return
 
-parse_logfile(r"C:\Users\jacob\Downloads\check.miplib2017_benchmark.scip.M640.default-s3.out", r"C:\Users\jacob\Downloads\check.miplib2017_benchmark.scip.M640.clique-s3.out")
+parse_logfile(r"check.miplib2017_benchmark.scip.M640.default-s3.out", r"check.miplib2017_benchmark.scip.M640.cliqueab-s3.out")
