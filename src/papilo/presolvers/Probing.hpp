@@ -31,16 +31,15 @@
 #include "papilo/core/ProbingView.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemUpdate.hpp"
-#include "papilo/core/SingleRow.hpp"
 #include "papilo/misc/Array.hpp"
 #include "papilo/misc/Hash.hpp"
 #include "papilo/misc/Vec.hpp"
 #include "papilo/misc/compress_vector.hpp"
-#include "papilo/misc/fmt.hpp"
 #include <algorithm>
 #include <atomic>
 #include <boost/functional/hash.hpp>
 #include <set>
+#include <tuple>
 #ifdef PAPILO_TBB
 #include "papilo/misc/tbb.hpp"
 #endif
@@ -142,18 +141,18 @@ class Probing : public PresolveMethod<REAL>
       paramSet.addParameter( "probing.initialbatchsize",
                              "initial number of probed cliques ",
                              initialbatchsize, 2 );
-      
+
       paramSet.addParameter( "probing.cliquereductionfactor",
                              "number of reductions per variable in probed clique to deem clique probing successful ",
                              cliquereductionfactor, 3 );
-                             
+
       paramSet.addParameter( "probing.minabortedvariables",
                              "minimum number of variables left in clique before we consider abort probing on the clique",
                              minabortedvariables, 0 );
 
       paramSet.addParameter( "probing.numcliquefails",
                              "number of times clique probing may fail before being disabled",
-                             numcliquefails, 0 );
+                             numcliquefails, -1 );
    }
 
    PresolveStatus
@@ -221,7 +220,6 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
             cliques.emplace_back( row, std::make_pair(0, cliquecheck.second) );
          }
       }
-      //std::cout<<"\nFinding all cliques took " << timer.getTime() - cliquefindstarttime << " seconds.\n";
    }
 
    for( int i = 0; i != ncols; ++i )
@@ -230,7 +228,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                             cflags[i] ) )
          probing_cands.push_back( i );
    }
-   
+
 
    if( probing_cands.empty() )
       return PresolveStatus::kUnchanged;
@@ -250,7 +248,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    }
 
    if( unsuccessfulcliqueprobing <= numcliquefails )
-   {   
+   {
       if( nprobedcliques.empty() )
       {
          nprobedcliques.resize( size_t( nrows ), 0 );
@@ -351,18 +349,17 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 #ifdef PAPILO_TBB
        } );
 #endif
-      
+
    Vec<std::pair<int,bool>> probingCliques;
-   
+
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
-      //auto cliqueprobingscoressatrttime = timer.getTime();
 #ifdef PAPILO_TBB
       tbb::parallel_for(
       tbb::blocked_range<int>( 0, cliques.end() - cliques.begin() ),
       [&]( const tbb::blocked_range<int>& r ) {
       for( int clique = r.begin(); clique != r.end(); ++clique )
-#else      
+#else
       for( int clique = 0; clique < cliques.end() - cliques.begin(); ++clique )
 #endif
       {
@@ -372,22 +369,22 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          for( int ind = 0; ind < rowvec.getLength(); ++ind )
          {
             cliques[clique].second.first += probing_scores[rowinds[ind]];
-            assert( isBinaryVariable( problem.getUpperBounds()[rowinds[ind]], problem.getLowerBounds()[rowinds[ind]], 
+            assert( isBinaryVariable( problem.getUpperBounds()[rowinds[ind]], problem.getLowerBounds()[rowinds[ind]],
             problem.getColSizes()[rowinds[ind]], problem.getColFlags()[rowinds[ind]]  ));
          }
-         cliques[clique].second.first = cliques[clique].second.first 
+         cliques[clique].second.first = cliques[clique].second.first
          / ( rowvec.getLength() * ( nprobedcliques[cliques[clique].first] + 1 ) ) ;
       }
 #ifdef PAPILO_TBB
       } );
 #endif
 
-      pdqsort( cliques.begin(), cliques.end(), 
+      pdqsort( cliques.begin(), cliques.end(),
       []( const std::pair<int,std::pair<int,bool>>& clique1, const std::pair<int,std::pair<int,bool>>& clique2 )
       {
          return clique1.second.first > clique2.second.first ;
       } );
-      
+
       int cliquevars = 0;
       Vec<bool> probedCliqueVars(ncols, false);
       probingCliques.reserve( cliques.end() - cliques.begin() );
@@ -397,7 +394,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          auto rowvec = consMatrix.getRowCoefficients( cliques[clique].first );
          auto rowinds = rowvec.getIndices();
          int covered = 0;
-         for( int ind = 0; ind + covered < rowvec.getLength(); ++ind )
+         for( int ind = 0; ind < rowvec.getLength() && ratiocoveredcliquevars * covered <= rowvec.getLength(); ++ind )
          {
             if( probedCliqueVars[rowinds[ind]] )
                covered += 1;
@@ -407,7 +404,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
             assert( cliques[clique].first >= 0 && cliques[clique].first < nrows );
             probingCliques.emplace_back( cliques[clique].first, cliques[clique].second.second );
             for( int ind = 0; ind < static_cast<int>(rowvec.getLength()); ++ind )
-            {  
+            {
                if( !probedCliqueVars[rowinds[ind]] )
                {
                   probedCliqueVars[rowinds[ind]] = true;
@@ -420,10 +417,10 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
             break;
          }
       }
-   //std::cout<<"\nAssigning probing scores and sorting took " << timer.getTime() - cliqueprobingscoressatrttime << " seconds\n";
    }
-   
-      
+
+   std::set<int> probedvars;
+   int nprobedvars = 0;
    std::atomic_bool infeasible{ false };
    std::atomic_int infeasible_variable{ -1 };
    int batchend = 0;
@@ -434,43 +431,29 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    int ncliquefixings = 0;
    int ncliqueboundchgs = 0;
    int ncliquesubstitutions = 0;
+   int64_t amountofwork = 0;
 #ifdef PAPILO_TBB
    Vec<int> change_to_equation_comb;
 #endif
 
-      HashMap<std::pair<int, int>, int, boost::hash<std::pair<int, int>>>
-      cliqueSubstitutionsPos;
+      HashMap<std::pair<int, int>, int, boost::hash<std::pair<int, int>>> cliqueSubstitutionsPos;
       Vec<int> cliqueBoundPos( size_t( 2 * ncols ), 0 );
       cliqueBoundChanges.reserve( ncols );
 
-#ifdef PAPILO_TBB/*
-      tbb::combinable<CliqueProbingView<REAL>> clique_probing_views(
-         [this, &problem, &num]()
-         {
-            CliqueProbingView<REAL> cliqueProbingView( problem, num );
-            cliqueProbingView.setMinContDomRed( mincontdomred );
-            return cliqueProbingView;
-         } );
-      tbb::combinable<Vec<int>> change_to_equation;
-
-      tbb::combinable<CliqueProbingView<REAL>> clique_probing_views_check(
-         [this, &problem, &num]()
-         {
-            CliqueProbingView<REAL> cliqueProbingView( problem, num );
-            cliqueProbingView.setMinContDomRed( mincontdomred );
-            return cliqueProbingView;
-         } );*/
+#ifdef PAPILO_TBB
 
       tbb::combinable<Vec<CliqueProbingBoundChg<REAL>>> clique_probing_bound_changes;
       tbb::combinable<Vec<CliqueProbingSubstitution<REAL>>> clique_probing_subs;
       tbb::combinable<Vec<int>> change_to_equation;
+      tbb::combinable<int> amounts_of_work;
 #else
-      //CliqueProbingView<REAL> cliqueProbingView( problem, num );
-      //cliqueProbingView.setMinContDomRed( mincontdomred );
       Vec<CliqueProbingBoundChg<REAL>> clique_probing_bound_changes;
       Vec<CliqueProbingSubstitution<REAL>> clique_probing_subs;
       Vec<int> change_to_equation;
 #endif
+   Vec<int> finalinds( static_cast<int>(probingCliques.end() - probingCliques.begin()), 0 );
+
+   bool earlycliqueabort = false;
 
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
@@ -481,10 +464,6 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          tbb::parallel_for( tbb::blocked_range<int>( cliquestart, cliqueend ),
          [&]( const tbb::blocked_range<int>& r )
          {
-            /*CliqueProbingView<REAL>& cliqueProbingView = clique_probing_views.local();
-
-            CliqueProbingView<REAL>& cliqueProbingViewCheck = clique_probing_views_check.local();*/
-
             for( int i = r.begin(); i < r.end(); ++i )
 #else
             int numpropagations = 0;
@@ -501,38 +480,21 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                   nprobed[cliqueind[j]] +=1;
                }
                nprobedcliques[clique] += 1;
-               /*if( cliqueProbingView.stillRunning() )
-               {
-                  std::cout<<"\nError with reset, waiting.";
-                  std::cout.flush();
-               }
-               assert( !cliqueProbingView.stillRunning() );
-               while( cliqueProbingView.stillRunning() )
-               {
-                  
-               }*//*
-               std::pair<bool,bool> cliqueProbingResult = cliqueProbingView.probeClique(clique, cliqueind, cliquelen, 
-                  probing_cands, probingCliques[i].second, probing_scores, colsize, colperm, nprobed );
-                  
-               std::pair<bool,bool> cliqueProbingResultCheck = cliqueProbingViewCheck.probeClique(clique, cliqueind, cliquelen, 
-                  probing_cands, probingCliques[i].second, probing_scores, colsize, colperm, nprobed );
-               
-               assert( cliqueProbingResult == cliqueProbingResultCheck );*/
-
                CliqueProbingView<REAL> local_clique_probing_view( problem, num );
                local_clique_probing_view.setMinContDomRed( mincontdomred );
 
-               
+
                if( infeasible.load( std::memory_order_relaxed ) )
                   break;
 
-               std::pair<bool,bool> cliqueProbingResult = local_clique_probing_view.probeClique(clique, cliqueind, cliquelen, 
-                  probing_cands, probingCliques[i].second, probing_scores, colsize, colperm, nprobed, cliquereductionfactor, 
+               std::tuple<bool,bool,int> cliqueProbingResult = local_clique_probing_view.probeClique(clique, cliqueind, cliquelen,
+                  probing_cands, probingCliques[i].second, probing_scores, colsize, colperm, nprobed, cliquereductionfactor,
                   minabortedvariables );
 
 
-               bool globalInfeasible = cliqueProbingResult.first;
-               if( cliqueProbingResult.second && !probingCliques[i].second )
+               bool globalInfeasible = std::get<0>(cliqueProbingResult);
+               finalinds[i] = std::get<2>(cliqueProbingResult);
+               if( std::get<1>(cliqueProbingResult) && !probingCliques[i].second )
                {
 #ifdef PAPILO_TBB
                   change_to_equation.local().emplace_back( clique );
@@ -541,28 +503,22 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 #endif
                }
                if( !globalInfeasible )
-                  //globalInfeasible = cliqueProbingView.analyzeImplications();
                   globalInfeasible = local_clique_probing_view.analyzeImplications();
                if( globalInfeasible )
                      {
-                        //cliqueProbingView.resetClique();
                         local_clique_probing_view.resetClique();
                         infeasible.store( true, std::memory_order_relaxed );
                         infeasible_variable.store( cliqueind[0] );
                         break;
                      }
 #ifdef PAPILO_TBB
-               //numpropagations.local() += cliqueProbingView.getNumPropagations();
                numpropagations.local() += local_clique_probing_view.getNumPropagations();
+               amounts_of_work.local() += local_clique_probing_view.getAmountOfWork();
 #else
-               //numpropagations += cliqueProbingView.getNumPropagations();
                numpropagations += local_clique_probing_view.getNumPropagations();
+               amountofwork += local_clique_probing_view.getAmountOfWork();
 #endif
-               /*cliqueProbingView.resetClique();
-               assert( !cliqueProbingView.stillRunning() );
-                  
-               cliqueProbingViewCheck.analyzeImplications();
-               cliqueProbingViewCheck.resetClique();*/
+               local_clique_probing_view.clearAmountOfWork();
                local_clique_probing_view.resetClique();
                Vec<CliqueProbingBoundChg<REAL>> local_bound_chgs = local_clique_probing_view.getProbingBoundChanges();
                Vec<CliqueProbingSubstitution<REAL>> local_subs = local_clique_probing_view.getProbingSubstitutions();
@@ -577,65 +533,6 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                clique_probing_subs.insert(clique_probing_subs.end(),
                   local_subs.begin(), local_subs.end() );
 #endif
-               /*auto res1 = cliqueProbingView.getProbingSubstitutions();
-               pdqsort( res1.begin(), res1.end(), []( const auto a,
-                  const auto b )
-              { return std::make_pair( a.col1, a.col2 ) >
-               std::make_pair( b.col1, b.col2 ); } );
-               auto res2 = cliqueProbingViewCheck.getProbingSubstitutions();
-               pdqsort( res2.begin(), res2.end(), []( const auto a,
-                  const auto b )
-              { return std::make_pair( a.col1, a.col2 ) >
-               std::make_pair( b.col1, b.col2 ); } );
-               if( res1.size() != res2.size() )
-               {
-                  std::cout<<"\nError, different subs, sizes: " << res1.size() << " " << res2.size() << " first Attempt: ";
-                  for( int k = 0; k < static_cast<int>(res1.size()); ++k )
-                  {
-                     std::cout<<"\n" << res1[k].col1 << " " << res1[k].col2;
-                  }
-                  std::cout<<"\nSecond Attempt: ";
-                  for( int k = 0; k < static_cast<int>(res2.size()); ++k )
-                  {
-                     std::cout<<"\n" << res2[k].col1 << " " << res2[k].col2;
-                  }
-                  std::cout.flush();
-               }
-               assert( res1.size() == res2.size() );
-               for( int k = 0; k < static_cast<int>(std::min(res1.size(),res2.size())); ++k )
-               {
-                  assert( res1[k].col1 == res2[k].col1 && res1[k].col2 == res2[k].col2 );
-               }
-
-               auto res3 = cliqueProbingView.getProbingBoundChanges();
-               pdqsort( res3.begin(), res3.end(), []( const auto a,
-                  const auto b )
-              { return std::make_pair( a.col, a.bound ) >
-               std::make_pair( b.col, b.bound ) || a.upper > b.upper ; } );
-               auto res4 = cliqueProbingViewCheck.getProbingBoundChanges();
-               pdqsort( res4.begin(), res4.end(), []( const auto a,
-                  const auto b )
-              { return std::make_pair( a.col, a.bound ) >
-               std::make_pair( b.col, b.bound ) || a.upper > b.upper ; } );
-               if( res3.size() != res4.size() )
-               {
-                  std::cout<<"\nError, different reductions, sizes: " << res3.size() << " " << res4.size() << " first Attempt: ";
-                  for( int k = 0; k < static_cast<int>(res3.size()); ++k )
-                  {
-                     std::cout<<"\n" << res3[k].col << " " << res3[k].bound << " " << res3[k].upper;
-                  }
-                  std::cout<<"\nSecond Attempt: ";
-                  for( int k = 0; k < static_cast<int>(res4.size()); ++k )
-                  {
-                     std::cout<<"\n" << res4[k].col << " " << res4[k].bound << " " << res4[k].upper;
-                  }
-                  std::cout.flush();
-               }
-               assert( res3.size() == res4.size() );
-               for( int k = 0; k < static_cast<int>(std::min(res3.size(),res4.size())); ++k )
-               {
-                  assert( res3[k].col == res4[k].col && res3[k].bound == res4[k].bound && res3[k].upper == res4[k].upper );
-               }*/
             }
 #ifdef PAPILO_TBB
          } );
@@ -644,12 +541,8 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       totalnumpropagations += numpropagations;
 #endif
       };
-      /*auto inittime  = timer.getTime() - initstarttime;
-      std::cout<<"\nProbing initialization took ";
-      std::cout<<inittime;
-      std::cout<<" seconds";*/
       auto cliqueprobinstarttime = timer.getTime();
-      
+
       int batchsize = initialbatchsize;
       int batchstart = 0;
       batchend = std::min(batchstart + batchsize, static_cast<int>(probingCliques.end() - probingCliques.begin()));
@@ -661,27 +554,38 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
 #ifdef PAPILO_TBB
          int numcliquereductions = 0;
-         /*clique_probing_views.combine_each([&numcliquereductions](CliqueProbingView<REAL>& clique_probing_view) {
-            numcliquereductions += clique_probing_view.getNumSubstitutions() 
-            + clique_probing_view.getProbingBoundChanges().size();
-         });*/
-         clique_probing_bound_changes.combine_each([&numcliquereductions](
+         int numcliquebc = 0;
+         int numcliquesubs = 0;
+         clique_probing_bound_changes.combine_each([&numcliquebc](
             Vec<CliqueProbingBoundChg<REAL>>& clique_probing_bound_changes_local) {
-            numcliquereductions += static_cast<int>(clique_probing_bound_changes_local.size());
+            numcliquebc += static_cast<int>(clique_probing_bound_changes_local.size());
          });
-         clique_probing_subs.combine_each([&numcliquereductions](
+         clique_probing_subs.combine_each([&numcliquesubs](
             Vec<CliqueProbingSubstitution<REAL>>& clique_probing_substitutions_local) {
-            numcliquereductions += static_cast<int>(clique_probing_substitutions_local.size());
+            numcliquesubs += static_cast<int>(clique_probing_substitutions_local.size());
          });
-         if( infeasible || numcliquereductions  
+         amounts_of_work.combine_each([&amountofwork]( int work )
+         {
+            amountofwork += work;
+         });
+         amounts_of_work.clear();
+         numcliquereductions = numcliquebc + numcliquesubs;
+         if( infeasible || numcliquereductions
             <= totalnumpropagations * cliquereductionfactor )
 #else
-         /*if( infeasible || (cliqueProbingView.getNumSubstitutions() + static_cast<int>(cliqueProbingView.getProbingBoundChanges().size())) 
-            <= totalnumpropagations * cliquereductionfactor )*/
-         if( infeasible || (static_cast<int>(clique_probing_bound_changes.size()) + static_cast<int>(clique_probing_subs.size())) 
+         numcliquebc = static_cast<int>(clique_probing_bound_changes.size());
+         numcliquesubs = static_cast<int>(clique_probing_subs.size());
+         if( infeasible || (numcliquebc + numcliquesubs)
             <= totalnumpropagations * cliquereductionfactor )
 #endif
          {
+            if( static_cast<double>(totalnumpropagations * consMatrix.getNnz() 
+            * ( 1 + numcliquebc + numcliquesubs ) ) / static_cast<double>(amountofwork) < 0.5 )
+            {
+               std::cout<<"\nEarly clique probing abortion";
+               earlycliqueabort = true;
+               break;
+            }   
             if( !successlasttime )
                break;
             else
@@ -701,10 +605,10 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          }
       }
       if( infeasible )
-      {   
+      {
          reason_of_infeasibility =
              infeasible_variable.load( std::memory_order_relaxed );
-         
+
          return PresolveStatus::kInfeasible;
       }
       cliqueprobingtime = timer.getTime() - cliqueprobinstarttime;
@@ -712,11 +616,12 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       {
          auto cliquevec = consMatrix.getRowCoefficients( probingCliques[clique].first );
          auto cliqueind = cliquevec.getIndices();
-         auto cliquelen = cliquevec.getLength();
-         for( int ind = 0; ind < cliquelen; ++ind )
+         for( int ind = 0; ind < finalinds[clique]; ++ind )
          {
-            probing_scores[cliqueind[ind]] = -2;
+            probing_scores[cliqueind[ind]] = -100000;
+            probedvars.emplace(cliqueind[ind]);
          }
+         nprobedvars += finalinds[clique];
       }
 
       ncliquesubstitutions = -cliquesubstitutions.size();
@@ -744,14 +649,14 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
             else if( num.isLT(vals[j], mincoeff) )
                mincoeff = vals[j];
          }
-         if( problem.is_rhs_clique( consMatrix, change_to_equation_comb[i], num ) 
+         if( problem.is_rhs_clique( consMatrix, change_to_equation_comb[i], num )
          && num.isLT(consMatrix.getLeftHandSides()[change_to_equation_comb[i]], mincoeff) )
          {
             assert( mincoeff != consMatrix.getLeftHandSides()[change_to_equation_comb[i]]);
             reductions.changeRowLHS( change_to_equation_comb[i],  mincoeff );
          }
          else if( num.isGT(consMatrix.getRightHandSides()[change_to_equation_comb[i]], maxcoeff) )
-         {  
+         {
             assert( maxcoeff != consMatrix.getRightHandSides()[change_to_equation_comb[i]]);
             reductions.changeRowRHS( change_to_equation_comb[i],  maxcoeff );
          }
@@ -773,14 +678,14 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
             else if( num.isLT(vals[j], mincoeff) )
                mincoeff = vals[j];
          }
-         if( problem.is_rhs_clique( consMatrix, change_to_equation[i], num ) 
+         if( problem.is_rhs_clique( consMatrix, change_to_equation[i], num )
          && num.isLT(consMatrix.getLeftHandSides()[change_to_equation[i]], mincoeff) )
          {
             assert( mincoeff != consMatrix.getLeftHandSides()[change_to_equation[i]]);
             reductions.changeRowLHS( change_to_equation[i],  mincoeff );
          }
          else if( num.isGT(consMatrix.getRightHandSides()[change_to_equation[i]], maxcoeff) )
-         {  
+         {
             assert( maxcoeff != consMatrix.getRightHandSides()[change_to_equation[i]]);
             reductions.changeRowRHS( change_to_equation[i],  maxcoeff );
          }
@@ -788,101 +693,12 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 #endif
 
 
-/*#ifdef PAPILO_TBB
-      clique_probing_views.combine_each(
-      [&]( CliqueProbingView<REAL>& cliqueProbingView )
-      {
-#endif            
-               const auto& cliqueProbingBoundChgs =
-                  cliqueProbingView.getProbingBoundChanges();
-                  
-               const auto& cliqueProbingSubstitutions =
-                  cliqueProbingView.getProbingSubstitutions();
-
-               //amountofwork += cliqueProbingView.getAmountOfWork();
-
-               for( const CliqueProbingSubstitution<REAL>& subst :
-                     cliqueProbingSubstitutions )
-               {
-                  auto insres = cliqueSubstitutionsPos.emplace(
-                     std::make_pair( subst.col1, subst.col2 ),
-                     cliquesubstitutions.size() );
-
-                  if( insres.second )
-                     cliquesubstitutions.push_back( subst );
-               }
-               
-               for( const CliqueProbingBoundChg<REAL>& boundChg : cliqueProbingBoundChgs )
-               {
-                  if( cliqueBoundPos[2 * boundChg.col + boundChg.upper] == 0 )
-                  {
-                     // found new bound change
-                     cliqueBoundChanges.emplace_back( boundChg );
-                     cliqueBoundPos[2 * boundChg.col + boundChg.upper] =
-                        cliqueBoundChanges.size();
-
-                     // check if column is now fixed
-                     if( ( boundChg.upper &&
-                           boundChg.bound == lower_bounds[boundChg.col] ) ||
-                        ( !boundChg.upper &&
-                           boundChg.bound == upper_bounds[boundChg.col] ) )
-                        ++ncliquefixings;
-                     else
-                        ++ncliqueboundchgs;
-                  }
-                  else
-                  {
-                     // already changed that bound
-                     CliqueProbingBoundChg<REAL>& cliqueOtherBoundChg = cliqueBoundChanges
-                        [cliqueBoundPos[2 * boundChg.col + boundChg.upper] - 1];
-
-                     if( boundChg.upper && boundChg.bound < cliqueOtherBoundChg.bound )
-                     {
-                        // new upper bound change is tighter
-                        cliqueOtherBoundChg.bound = boundChg.bound;
-
-                        // check if column is now fixed
-                        if( boundChg.bound == lower_bounds[boundChg.col] )
-                           ++ncliquefixings;
-
-                        if( problemUpdate.getPresolveOptions()
-                                 .verification_with_VeriPB )
-                        {
-                           if( boundChg.probing_col == -1 )
-                              cliqueOtherBoundChg.probing_col = -1;
-                        }
-                     }
-                     else if( !boundChg.upper &&
-                              boundChg.bound > cliqueOtherBoundChg.bound )
-                     {
-                        // new lower bound change is tighter
-                        cliqueOtherBoundChg.bound = boundChg.bound;
-
-                        // check if column is now fixed
-                        if( boundChg.bound == upper_bounds[boundChg.col] )
-                           ++ncliquefixings;
-                     }
-
-                     // do only count fixings in this case for two reasons:
-                     // 1) the number of bound changes depends on the order and
-                     // would make probing non deterministic 2) the boundchange
-                     // was already counted in previous rounds and will only be
-                     // added once
-                  }
-               }
-               
-               cliqueProbingView.clearResults();
-#ifdef PAPILO_TBB
-            } );
-#endif
-      ncliquesubstitutions += cliquesubstitutions.size();*/
-
 #ifdef PAPILO_TBB
       Vec<CliqueProbingBoundChg<REAL>> cliqueProbingBoundChgs;
       clique_probing_bound_changes.combine_each(
       [&cliqueProbingBoundChgs]( Vec<CliqueProbingBoundChg<REAL>>& cliqueProbingBoundChgsLocal )
       {
-         cliqueProbingBoundChgs.insert(cliqueProbingBoundChgs.end(), 
+         cliqueProbingBoundChgs.insert(cliqueProbingBoundChgs.end(),
             cliqueProbingBoundChgsLocal.begin(), cliqueProbingBoundChgsLocal.end());
       });
 
@@ -890,14 +706,14 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       clique_probing_subs.combine_each(
       [&cliqueProbingSubstitutions]( Vec<CliqueProbingSubstitution<REAL>>& cliqueProbingSubsLocal )
       {
-         cliqueProbingSubstitutions.insert(cliqueProbingSubstitutions.end(), 
+         cliqueProbingSubstitutions.insert(cliqueProbingSubstitutions.end(),
             cliqueProbingSubsLocal.begin(), cliqueProbingSubsLocal.end());
       });
 #else
       auto& cliqueProbingBoundChgs = clique_probing_bound_changes;
       auto& cliqueProbingSubstitutions = clique_probing_subs;
-#endif            
-            
+#endif
+
                for( const CliqueProbingSubstitution<REAL>& subst :
                      cliqueProbingSubstitutions )
                {
@@ -908,7 +724,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                   if( insres.second )
                      cliquesubstitutions.push_back( subst );
                }
-               
+
                for( const CliqueProbingBoundChg<REAL>& boundChg : cliqueProbingBoundChgs )
                {
                   if( cliqueBoundPos[2 * boundChg.col + boundChg.upper] == 0 )
@@ -967,19 +783,20 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                      // added once
                   }
                }
-               
+
       ncliquesubstitutions += cliquesubstitutions.size();
    }
 
    PresolveStatus result = PresolveStatus::kUnchanged;
-   
+
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
       std::cout<<"\n\nClique Probing on ";
       std::cout<<std::min(static_cast<int>(probingCliques.size()), batchend);
       std::cout<<" Cliques with ";
       std::cout<< totalnumpropagations;
-      std::cout<<" probed Variables led to ";
+      std::cout<<" propagations on ";
+      std::cout<<nprobedvars<<" duplicate variables and " << probedvars.size() << " individual variables led to ";
       std::cout<<ncliquefixings;
       std::cout<<" fixings, ";
 #ifdef PAPILO_TBB
@@ -999,23 +816,24 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       std::cout<<cliqueprobingtime;
       std::cout<<" seconds.";
       std::cout<<"\n\n\nPerformance Ratio: ";
-      std::cout<< static_cast<float>(ncliquefixings + ncliqueboundchgs + ncliquesubstitutions) 
+      std::cout<< static_cast<float>(ncliquefixings + ncliqueboundchgs + ncliquesubstitutions)
          / static_cast<float>(totalnumpropagations);
       std::cout<<"\n\n\n";
-      if( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions == 0 )
+      if( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions == 0 || earlycliqueabort )
             unsuccessfulcliqueprobing += 1;
       else
             unsuccessfulcliqueprobing = 0;
 
       if( !cliqueBoundChanges.empty() )
       {
-         pdqsort( cliqueBoundChanges.begin(), cliqueBoundChanges.end(), 
+         pdqsort( cliqueBoundChanges.begin(), cliqueBoundChanges.end(),
             []( const CliqueProbingBoundChg<REAL>& a, const CliqueProbingBoundChg<REAL>& b )
             {
                return std::make_pair( a.col, a.bound ) > std::make_pair( b.col, b.bound );
             } );
          for( const CliqueProbingBoundChg<REAL>& boundChg : cliqueBoundChanges )
          {
+            bool binary = problem.getVariableDomains().isBinary( boundChg.col );
             if( boundChg.upper )
             {
                if( problemUpdate.getPresolveOptions().verification_with_VeriPB &&
@@ -1023,6 +841,10 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                   reductions.reason_probing_upper_bound_change(
                      boundChg.probing_col, boundChg.col );
                reductions.changeColUB( boundChg.col, boundChg.bound );
+               if( binary )
+               {
+                  probing_scores[boundChg.col] = -100000;
+               }
             }
             else
             {
@@ -1031,12 +853,16 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                   reductions.reason_probing_lower_bound_change(
                      boundChg.probing_col, boundChg.col );
                reductions.changeColLB( boundChg.col, boundChg.bound );
+               if( binary )
+               {
+                  probing_scores[boundChg.col] = -100000;
+               }
             }
          }
 
       result = PresolveStatus::kReduced;
       }
-         
+
       if( !cliquesubstitutions.empty() )
       {
          pdqsort( cliquesubstitutions.begin(), cliquesubstitutions.end(),
@@ -1088,36 +914,31 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                      static_cast<double>( 1 + nprobed[col2] * colsize[col2] ) );
                return s1 > s2 || ( s1 == s2 && colperm[col1] < colperm[col2] );
             } );
-   
-   int clique_cutoff_ub = 0;
+
 
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
-      clique_cutoff_ub = static_cast<int>(probing_cands.size())-1;
-      int clique_cutoff_lb = 0;
-
-      assert( clique_cutoff_ub < static_cast<int>(probing_cands.size()));
-      if( clique_cutoff_ub != -1 && probing_scores[probing_cands[clique_cutoff_ub]] < 0 )
+      if( probing_scores[probing_cands[0]] < 0 )
       {
-         while (clique_cutoff_ub - clique_cutoff_lb > 1 )
-         {  
-            if( probing_scores[probing_cands[ ( clique_cutoff_ub + clique_cutoff_lb ) / 2 ]] >= 0 )
-            {
-               clique_cutoff_lb = ( clique_cutoff_ub + clique_cutoff_lb ) / 2;
-            }
-            else if( probing_scores[probing_cands[ ( clique_cutoff_ub + clique_cutoff_lb ) / 2 ]] < 0 )
-            {
-               clique_cutoff_ub = ( clique_cutoff_ub + clique_cutoff_lb ) / 2;
-            }
-         }
+         probing_cands.clear();
+         return result;
       }
+      
+      auto cutoff = std::partition_point(
+         probing_cands.begin(),
+         probing_cands.end(),
+         [&](int x) { return probing_scores[x] >= 0; }
+      );
 
-      probing_cands.resize(clique_cutoff_ub+1);
+      probing_cands.resize(std::distance(probing_cands.begin(), cutoff));
+
+      assert( probing_scores[ probing_cands[ static_cast<int>(probing_cands.size()) - 1 ] ] >= 0 );
    }
-   
+
    const Vec<int>& rowsize = consMatrix.getRowSizes();
 
    int current_badge_start = 0;
+   amountofwork = 0;
 
    int64_t working_limit = consMatrix.getNnz() * 2;
    int initial_badge_limit = 0.1 * working_limit;
@@ -1157,36 +978,31 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    int n_useless = 0;
    bool abort = false;
 
-   HashMap<std::pair<int, int>, int, boost::hash<std::pair<int, int>>>
-   substitutionsPos;
+   HashMap<std::pair<int, int>, int, boost::hash<std::pair<int, int>>> substitutionsPos;
    Vec<ProbingSubstitution<REAL>> substitutions;
    Vec<int> boundPos( size_t( 2 * ncols ), 0 );
    Vec<ProbingBoundChg<REAL>> boundChanges;
    boundChanges.reserve( ncols );
-   int64_t amountofwork = 0;
-   int nfixings = 0;
-   int nboundchgs = 0;
-   int nsubstitutions = -substitutions.size();
+
 
    // use tbb combinable so that each thread will copy the activities and
    // bounds at most once
 #ifdef PAPILO_TBB
    tbb::combinable<ProbingView<REAL>> probing_views(
-       [this, &problem, &num]()
+       [this, &problem, &num, &cliqueBoundChanges]()
        {
-          ProbingView<REAL> probingView( problem, num );
+          ProbingView<REAL> probingView( problem, num, cliqueBoundChanges );
           probingView.setMinContDomRed( mincontdomred );
           return probingView;
        } );
 #else
-   ProbingView<REAL> probingView( problem, num );
+   ProbingView<REAL> probingView( problem, num, cliqueBoundChanges );
    probingView.setMinContDomRed( mincontdomred );
-   #endif
+#endif
 
    do
    {
-      Message::debug( this, "probing candidates {} to {}\n",
-                      current_badge_start, current_badge_end );
+      Message::debug( this, "probing candidates {} to {}\n", current_badge_start, current_badge_end );
 
       auto propagate_variables = [&]( int start, int end )
       {
@@ -1202,8 +1018,8 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          for( int i = start; i < end; i++ )
 #endif
                 {
-                   if( PresolveMethod<REAL>::is_time_exceeded(
-                           timer, problemUpdate.getPresolveOptions().tlim ) )
+                   if( PresolveMethod<REAL>::is_interrupted(
+                           timer, problemUpdate.getPresolveOptions().tlim, problemUpdate.getPresolveOptions().early_exit_callback ) )
                       break;
                   assert(i >= 0);
                   assert(i < static_cast<int>(probing_cands.size()));
@@ -1212,6 +1028,12 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                    assert(
                        cflags[col].test( ColFlag::kIntegral ) &&
                        ( lower_bounds[col] == 0 || upper_bounds[col] == 1 ) );
+
+                   if(  probingView.origin_upper_bounds[col] == probingView.origin_lower_bounds[col] )
+                   {
+                      assert( probing_scores[col] == -100000 );
+                      continue;
+                   }
 
                    if( infeasible.load( std::memory_order_relaxed ) )
                       break;
@@ -1245,7 +1067,11 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
              } );
 #endif
       };
-      
+
+      int nfixings = 0;
+      int nboundchgs = 0;
+      int nsubstitutions = -substitutions.size();
+
       assert(current_badge_end <= static_cast<int>(probing_cands.size()));
       assert(current_badge_end >= 0);
       assert(current_badge_start >= 0 );
@@ -1390,9 +1216,12 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       working_limit -= amountofwork;
       working_limit += extrawork;
 
+      if (amountofwork != 0)
       badge_size = static_cast<int>(
           ceil( badge_size * static_cast<double>( working_limit + extrawork ) /
                 (double)amountofwork ) );
+      else
+         badge_size = nprobingcands - current_badge_start;
       badge_size = std::min( nprobingcands - current_badge_start, badge_size );
       if( max_badge_size > 0 )
          badge_size = std::min( max_badge_size, badge_size );
@@ -1406,13 +1235,14 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
    if( !boundChanges.empty() )
    {
-      pdqsort( boundChanges.begin(), boundChanges.end(), 
+      pdqsort( boundChanges.begin(), boundChanges.end(),
             []( const ProbingBoundChg<REAL>& a, const ProbingBoundChg<REAL>& b )
             {
                return std::make_pair( a.col, a.bound ) > std::make_pair( b.col, b.bound );
             } );
       for( const ProbingBoundChg<REAL>& boundChg : boundChanges )
       {
+         bool binary = problem.getVariableDomains().isBinary( boundChg.col );
          if( boundChg.upper )
          {
             if( problemUpdate.getPresolveOptions().verification_with_VeriPB &&
@@ -1420,6 +1250,10 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                reductions.reason_probing_upper_bound_change(
                    boundChg.probing_col, boundChg.col );
             reductions.changeColUB( boundChg.col, boundChg.bound );
+            if(binary)
+            {
+               probing_scores[boundChg.col] = -100000;
+            }
          }
          else
          {
@@ -1428,6 +1262,10 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                reductions.reason_probing_lower_bound_change(
                    boundChg.probing_col, boundChg.col );
             reductions.changeColLB( boundChg.col, boundChg.bound );
+            if(binary)
+            {
+               probing_scores[boundChg.col] = -100000;
+            }
          }
       }
 
@@ -1462,7 +1300,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
-      assert( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions == 0 
+      assert( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions == 0
          || result == PresolveStatus::kInfeasible || result == PresolveStatus::kReduced);
    }
 
