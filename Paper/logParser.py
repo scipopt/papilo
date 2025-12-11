@@ -75,15 +75,18 @@ def parse_logfile(filename1, filename2):
 			props = 0
 			probedvars = 0
 			probingtime = 0
+			propvars = 0
 			while i < len(lines2) and not presolver_re.search(lines2[i]):
 				if propcliquenew_re.search( lines2[i] ) :
 					props += int( propcliquenew_re.search( lines2[i] ).group(2) ) 
 					probedvars += int( propcliquenew_re.search( lines2[i] ).group(4) )
 					probingtime += float( cliquetime_re.search( lines2[i+1] ).group(1) )
+					propvars += int( propcliquenew_re.search( lines2[i] ).group(3) )
 				if propnorm_re.search( lines2[i] ) :
 					props += 2 * int( propnorm_re.search( lines2[i] ).group(1) )
 					probedvars += int( propnorm_re.search( lines2[i] ).group(1) )
 					probingtime += float( propnorm_re.search( lines2[i] ).group(5) )
+					propvars += int( propnorm_re.search( lines2[i] ).group(1) )
 				i += 1
 			if i < len(lines2):
 				match_presolver = presolver_re.search(lines2[i])
@@ -91,7 +94,7 @@ def parse_logfile(filename1, filename2):
 					Y = float(match_presolver.group(1))
 
 					if i < len(lines2) and nothing_re.search(lines2[i]) :
-						results[instance] += [Y, 0, 0, 0, props, probedvars, probingtime]
+						results[instance] += [Y, 0, 0, 0, props, probedvars, probingtime, propvars]
 						while i < len(lines2) :
 							if ( sol1_re.search(lines2[i]) and sol2_re.search(lines2[i]) ) :
 								sol2.append(lines2[i])
@@ -107,7 +110,7 @@ def parse_logfile(filename1, filename2):
 						match_changes = changes_re.search(lines2[i])
 						if match_changes:
 							z, v, w = map(int, match_changes.groups())
-							results[instance] += [Y, v, z, w, props, probedvars, probingtime]
+							results[instance] += [Y, v, z, w, props, probedvars, probingtime, propvars]
 							instance+=1
 							while i < len(lines2) :
 								if ( sol1_re.search(lines2[i]) and sol2_re.search(lines2[i]) ) :
@@ -156,16 +159,6 @@ def parse_logfile(filename1, filename2):
 		outputstring += " & "
 		#outputstring += str( round( ( results[i][7] + results[i][8] + results[i][9] ) / results[i][10], 1 ) )
 		outputstring += str( results[i][12] )
-		outputstring += " & "
-		if results[i][1] == 0 : 
-			outputstring += "-"
-		else :
-			outputstring += str( int( round( ( results[i][5] ) / results[i][1], 0 ) ) )
-		outputstring += " & "
-		if results[i][8] == 0 : 
-			outputstring += "-"
-		else :
-			outputstring += str(  int ( round( ( results[i][12] ) / results[i][8], 0 ) ) )
 		outputstring += " & "
 		outputstring += str(  round( ( results[i][2] + results[i][3] + results[i][4] ) / results[i][5], 1 ) )
 		outputstring += " & "
@@ -242,6 +235,30 @@ def parse_logfile(filename1, filename2):
 		outstringplot += str(results[i][6] / results[i][7])
 		outstringplot += "    "
 		outstringplot += str(results[i][13] / results[i][14])
+		outstringplot += " \n"
+		i += 1
+	print(outstringplot)
+	i= 0
+	outstringplot = "\nPropagated variables per Sec Default and Propagated variables per Sec Clique\n"
+	while i < len(results) :
+		if results[i][2] == results[i][9] and results[i][3] == results[i][10] and results[i][4] == results[i][11] and ( ( ( results[i][1] + 0.0001 ) /( results[i][8] + 0.0001 ) < 1.05 and ( results[i][8] + 0.0001 ) / (results[i][1] + 0.0001) < 1.05 ) or ( results[i][8] - results[i][1] < 0.2 and results[i][8] - results[i][1] > -0.2 ) ) :
+			i += 1
+			continue
+		outstringplot += str(results[i][6] / results[i][7])
+		outstringplot += "    "
+		outstringplot += str(results[i][15] / results[i][14])
+		outstringplot += " \n"
+		i += 1
+	print(outstringplot)
+	i= 0
+	outstringplot = "\nPropagations per Sec Default and Propagations per Sec Clique\n"
+	while i < len(results) :
+		if results[i][2] == results[i][9] and results[i][3] == results[i][10] and results[i][4] == results[i][11] and ( ( ( results[i][1] + 0.0001 ) /( results[i][8] + 0.0001 ) < 1.05 and ( results[i][8] + 0.0001 ) / (results[i][1] + 0.0001) < 1.05 ) or ( results[i][8] - results[i][1] < 0.2 and results[i][8] - results[i][1] > -0.2 ) ) :
+			i += 1
+			continue
+		outstringplot += str(results[i][5] / results[i][7])
+		outstringplot += "    "
+		outstringplot += str(results[i][12] / results[i][14])
 		outstringplot += " \n"
 		i += 1
 	print(outstringplot)
