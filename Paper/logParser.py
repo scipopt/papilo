@@ -9,7 +9,8 @@ def parse_logfile(filename1, filename2):
 	presolver_re = re.compile(r"\(\s*([0-9]*\.?[0-9]+)s\)\s*MILP presolver", re.IGNORECASE)
 	nothing_re = re.compile(r"found nothing")
 	changes_re = re.compile(r"(\d+) aggregations, (\d+) fixings, (\d+) bound changes")
-	propcliquenew_re = re.compile(r"Clique Probing on (\d+) Cliques with (\d+) propagations on (\d+) duplicate variables and (\d+) individual variables led to (\d+) fixings, (\d+) changed lhs/rhs, (\d+) (\d+) Bound Changes and (\d+) (\d+) Substitutions in (\d+\.?\d*|\.\d+) seconds")
+	propcliquenew_re = re.compile(r"Clique Probing on (\d+) Cliques with (\d+) propagations on (\d+) duplicate variables and (\d+) individual variables led to (\d+) fixings, (\d+) changed lhs/rhs, (\d+) (\d+) Bound Changes and (\d+) (\d+) Substitutions in ")
+	cliquetime_re = re.compile(r"(\d+\.?\d*|\.\d+) seconds")
 	propclique_re = re.compile(r"(\d+) Cliques with (\d+) probed Variables")
 	propnorm_re = re.compile(r"(\d+) variables found (\d+) fixings, (\d+) Substitutions and (\d+) Boundchanges in (\d+\.?\d*|\.\d+) seconds.")
 	sol1_re = re.compile(r"Primal Bound")
@@ -34,7 +35,7 @@ def parse_logfile(filename1, filename2):
 				if propcliquenew_re.search( lines1[i] ) :
 					props += int( propcliquenew_re.search( lines1[i] ).group(2) ) 
 					probedvars += int( propcliquenew_re.search( lines1[i] ).group(4) )
-					probingtime += float( propcliquenew_re.search( lines1[i] ).group(11) )
+					probingtime += float( cliquetime_re.search( lines1[i+1] ).group(1) )
 				if propnorm_re.search( lines1[i] ) :
 					props += 2 * int( propnorm_re.search( lines1[i] ).group(1) )
 					probedvars += int( propnorm_re.search( lines1[i] ).group(1) )
@@ -68,11 +69,7 @@ def parse_logfile(filename1, filename2):
 	while i < len(lines2) and instance < len(results):
 		line = lines2[i]
 		match_problem = problem_re.search(line)
-		if match_problem :
-			print( match_problem.group(1))
-			print(results[instance][0])
 		if match_problem and match_problem.group(1) == results[instance][0] :
-			print( "matched ")
 			X = match_problem.group(1)
 			i += 1
 			props = 0
@@ -82,7 +79,7 @@ def parse_logfile(filename1, filename2):
 				if propcliquenew_re.search( lines2[i] ) :
 					props += int( propcliquenew_re.search( lines2[i] ).group(2) ) 
 					probedvars += int( propcliquenew_re.search( lines2[i] ).group(4) )
-					probingtime += float( propcliquenew_re.search( lines2[i] ).group(11) )
+					probingtime += float( cliquetime_re.search( lines2[i+1] ).group(1) )
 				if propnorm_re.search( lines2[i] ) :
 					props += 2 * int( propnorm_re.search( lines2[i] ).group(1) )
 					probedvars += int( propnorm_re.search( lines2[i] ).group(1) )
