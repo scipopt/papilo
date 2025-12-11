@@ -168,7 +168,7 @@ def parse_logfile(filename1, filename2):
 		if results[i][6] == 0 : 
 			outputstring += "-"
 		else :
-			outputstring += str(  int ( round( ( results[i][12] ) / results[i][6], 0 ) ) )
+			outputstring += str(  int ( round( ( results[i][12] ) / results[i][8], 0 ) ) )
 		outputstring += " & "
 		outputstring += str(  round( ( results[i][2] + results[i][3] + results[i][4] ) / results[i][5], 1 ) )
 		outputstring += " & "
