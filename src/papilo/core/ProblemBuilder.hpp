@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -132,6 +132,11 @@ class ProblemBuilder
          domains.flags[col].set( ColFlag::kLbInf );
       else
          domains.flags[col].unset( ColFlag::kLbInf );
+   }
+
+   void
+   setCliqueTable( CliqueTable& table) {
+      clique_table = table;
    }
 
    void
@@ -384,6 +389,7 @@ class ProblemBuilder
       problem.setVariableDomains( std::move( domains ) );
       problem.setVariableNames( std::move( colnames ) );
       problem.setConstraintNames( std::move( rownames ) );
+      problem.setCliqueTable(std::move(clique_table));
       ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix(); 
 //#ifdef PAPILO_TBB
 //      tbb::parallel_for(
@@ -421,6 +427,7 @@ class ProblemBuilder
    Vec<RowFlags> rflags;
    Vec<String> rownames;
    Vec<String> colnames;
+   CliqueTable clique_table;
    String probname;
 };
 

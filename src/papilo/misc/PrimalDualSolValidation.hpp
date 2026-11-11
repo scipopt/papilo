@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -59,7 +59,7 @@ class PrimalDualSolValidation
    }
 
    bool
-   checkPrimalBounds( const Vec<REAL>& primalSolution,
+   checkPrimalDomains( const Vec<REAL>& primalSolution,
                       const Problem<REAL>& problem )
    {
       bool failure = false;
@@ -71,6 +71,12 @@ class PrimalDualSolValidation
       {
          if( problem.getColFlags()[col].test( ColFlag::kInactive ) )
             continue;
+
+         if( problem.getColFlags()[col].test( ColFlag::kIntegral ) && !num.isFeasIntegral( primalSolution[col] ) )
+         {
+            message.info( "Column {:<3} violates integrality ({}).\n", col, (double) primalSolution[col] );
+            failure = true;
+         }
 
          if( ( ! problem.getColFlags()[col].test( ColFlag::kLbInf ) ) &&
              num.isFeasLT( primalSolution[col], lb[col] ) )
@@ -143,7 +149,7 @@ class PrimalDualSolValidation
    checkPrimalFeasibilityAndUpdateSlack( Solution<REAL>& solution,
                                          const Problem<REAL>& problem )
    {
-      bool primalBounds = checkPrimalBounds( solution.primal, problem );
+      bool primalBounds = checkPrimalDomains( solution.primal, problem );
       bool primalConstraint =
           checkPrimalConstraintAndUpdateSlack( solution, problem );
       return primalBounds || primalConstraint;

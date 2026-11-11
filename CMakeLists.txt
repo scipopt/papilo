@@ -3,7 +3,7 @@ cmake_minimum_required (VERSION 3.11.0)
 set(PAPILO_VERSION_MAJOR 4)
 set(PAPILO_VERSION_MINOR 0)
 set(PAPILO_VERSION_PATCH 0)
-set(PAPILO_API_VERSION 11)
+set(PAPILO_API_VERSION 14)
 
 project(papilo VERSION ${PAPILO_VERSION_MAJOR}.${PAPILO_VERSION_MINOR}.${PAPILO_VERSION_PATCH}.0)
 
@@ -12,7 +12,7 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
 endif()
 
-set(BOOST_MIN_VERSION 1.65)
+set(BOOST_MIN_VERSION 1.67)
 set(CMAKE_CXX_STANDARD 14)
 set(CXX_STANDARD_REQUIRED ON)
 
@@ -27,7 +27,7 @@ set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 #    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-psabi")
 # endif()
 if(MSVC)
-   add_compile_options(/permissive)
+   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/permissive>)
 endif()
 
 # Sets installation directories according to GNU coding standards.
@@ -47,7 +47,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Disable fused floating point contraction to enhance reproducibility across compilers and
 # architectures.
 if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-   add_compile_options(/fp:precise)
+   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/fp:precise>)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Intel")
    add_compile_options(-fp-model=precise)
 elseif((CMAKE_CXX_COMPILER_ID MATCHES "GNU") OR (CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
@@ -61,6 +61,8 @@ if(MSVC)
 else()
    option(LUSOL "should LUSOL package be enabled" ON)
 endif()
+
+option(SYSTEM_FMT "use system FMT library instead of bundled headers" OFF)
 
 option(TBB "should TBB be linked if found" ON)
 option(TBB_DOWNLOAD "should TBB be downloaded" OFF)
@@ -80,6 +82,14 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
+
+# Search for system fmt.
+if(SYSTEM_FMT)
+   find_package(fmt CONFIG REQUIRED)
+   set(PAPILO_HAVE_SYSTEM_FMT 1)
+else()
+   set(PAPILO_HAVE_SYSTEM_FMT 0)
+endif()
 
 # Search for Boost: headers are required and the other components are needed for the binaries.
 find_package(Boost ${BOOST_MIN_VERSION} REQUIRED OPTIONAL_COMPONENTS iostreams program_options serialization)
@@ -173,6 +183,10 @@ target_include_directories(papilo INTERFACE
    ${GMP_INCLUDE_DIRS}
    ${Quadmath_INCLUDE_DIRS}
    ${ROUNDINGSAT_INCLUDE_DIRS})
+
+if(SYSTEM_FMT)
+   target_link_libraries(papilo INTERFACE fmt::fmt)
+endif()
 
 # Add the Boost dependencies that were found.
 if(PAPILO_HAVE_BOOST_IOSTREAMS)
@@ -276,6 +290,8 @@ if(CMAKE_Fortran_COMPILER AND BLAS_FOUND)
    target_link_libraries(papilo INTERFACE clusol)
    set(PAPILO_HAVE_LUSOL 1)
    set(CLUSOL_TARGET clusol)
+   install(FILES
+       ${PROJECT_SOURCE_DIR}/src/papilo/external/lusol/LICENSE.md DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/papilo/lusol)
 else()
    set(PAPILO_HAVE_LUSOL 0)
    set(CLUSOL_TARGET "")
@@ -318,6 +334,7 @@ add_library(papilo-core STATIC
    src/papilo/core/VariableDomains.cpp
    src/papilo/core/SparseStorage.cpp
    src/papilo/core/ConstraintMatrix.cpp
+   src/papilo/core/ImplTable.cpp
    src/papilo/core/ProblemUpdate.cpp
    src/papilo/core/Presolve.cpp
    src/papilo/core/postsolve/PostsolveStorage.cpp
@@ -330,6 +347,7 @@ add_library(papilo-core STATIC
    src/papilo/presolvers/DualFix.cpp
    src/papilo/presolvers/DualInfer.cpp
    src/papilo/presolvers/FixContinuous.cpp
+   src/papilo/presolvers/GF2.cpp
    src/papilo/presolvers/FreeVarSubstitution.cpp
    src/papilo/presolvers/ImplIntDetection.cpp
    src/papilo/presolvers/ParallelColDetection.cpp
@@ -393,28 +411,31 @@ install(FILES
 
 # TODO: Any reason for ${PROJECT_SOURCE_DIR}/src as opposed to just src/ ?
 install(FILES
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/Components.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/ConstraintMatrix.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/MatrixBuffer.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/Objective.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/Presolve.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/PresolveMethod.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/PresolveOptions.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/ProbingView.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/CliqueProbingView.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/Problem.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/ProblemBuilder.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/ProblemFlag.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/ProblemUpdate.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/Reductions.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/RowFlags.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/SingleRow.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/Solution.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/SparseStorage.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/Statistics.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/SymmetryStorage.hpp
-   ${PROJECT_SOURCE_DIR}/src/papilo/core/VariableDomains.hpp
-   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/papilo/core)
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Components.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/CliqueProbingView.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/CliqueTable.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/ConstraintMatrix.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/ImplTable.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Literal.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/MatrixBuffer.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Objective.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Presolve.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/PresolveMethod.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/PresolveOptions.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/ProbingView.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Problem.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/ProblemBuilder.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/ProblemFlag.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/ProblemUpdate.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Reductions.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/RowFlags.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/SingleRow.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Solution.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/SparseStorage.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/Statistics.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/SymmetryStorage.hpp
+        ${PROJECT_SOURCE_DIR}/src/papilo/core/VariableDomains.hpp
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/papilo/core)
 
 
 install(FILES
@@ -466,6 +487,7 @@ install(FILES
    ${PROJECT_SOURCE_DIR}/src/papilo/misc/VersionLogger.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/misc/ParameterSet.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/misc/Signature.hpp
+   ${PROJECT_SOURCE_DIR}/src/papilo/misc/Span.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/misc/StableSum.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/misc/String.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/misc/tbb.hpp
@@ -496,6 +518,7 @@ install(FILES
    ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/DominatedCols.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/DualFix.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/DualInfer.hpp
+   ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/GF2.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/FixContinuous.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/FreeVarSubstitution.hpp
    ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/ImplIntDetection.hpp
@@ -511,24 +534,22 @@ install(FILES
    ${PROJECT_SOURCE_DIR}/src/papilo/presolvers/CliqueMerging.hpp
    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/papilo/presolvers)
 
-install(FILES
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/chrono.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/color.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/compile.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/core.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/format-inl.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/format.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/locale.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/os.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/ostream.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/posix.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/printf.h
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/ranges.h
-   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/papilo/external/fmt)
-
-install(FILES
-   ${PROJECT_SOURCE_DIR}/src/papilo/external/pdqsort/pdqsort.h
-   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/papilo/external/pdqsort)
+if(NOT SYSTEM_FMT)
+   install(FILES
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/chrono.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/color.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/compile.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/core.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/format-inl.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/format.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/locale.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/os.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/ostream.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/posix.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/printf.h
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/ranges.h
+      DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/papilo/external/fmt)
+endif()
 
 install(FILES
    ${PROJECT_SOURCE_DIR}/src/papilo/external/ska/bytell_hash_map.hpp
@@ -539,6 +560,15 @@ install(FILES
 install(FILES
    ${PROJECT_SOURCE_DIR}/src/papilo/external/lusol/clusol.h
    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/papilo/external/lusol)
+
+install(FILES
+   ${PROJECT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/papilo)
+install(FILES
+   ${PROJECT_SOURCE_DIR}/src/papilo/external/ska/LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/papilo/ska)
+if(NOT SYSTEM_FMT)
+   install(FILES
+      ${PROJECT_SOURCE_DIR}/src/papilo/external/fmt/LICENSE.rst DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/papilo/fmt)
+endif()
 
 # Configure the papilo-config.cmake for the build-tree:
 # We add the CMake module path from the sources.

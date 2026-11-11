@@ -5,6 +5,11 @@
 Features
 --------
 
+- CliqueProbing exploits datastructure present in the problem (cliques) during Probing (PAPILO_API_VERSION 12)
+- new Presolver GF2 (PAPILO_API_VERSION 13)
+- The Problem<REAL> has now a CliqueTable that is used to apply during propagation (PAPILO_API_VERSION 14)
+- CliqueProbing can now detect substitutions for non-binary variables
+
 Performance improvements
 ------------------------
 
@@ -17,11 +22,27 @@ Interface changes
 
 ### New parameters with default values
 
+- probing.maxCliqueLength = 150: maximal size of cliques that are probed on (PAPILO_API_VERSION 12)
+- probing.max_probed_clique_vars = 3000: maximal number of variables in cliques that are probed on (PAPILO_API_VERSION 12)
+- probing.ratiocoveredcliquevars = 10: maximal ratio of variables in clique that are also covered by other probed cliques (PAPILO_API_VERSION 12)
+- probing.initialbatchsize = 4: initial number of probed cliques (PAPILO_API_VERSION 12)
+- probing.cliquereductionfactor = 3: number of reductions per variable in probed clique to deem clique probing successful (PAPILO_API_VERSION 12)
+- probing.minabortedvariables = 0: minimum number of variables left in clique before we consider abort probing on the clique (PAPILO_API_VERSION 12)
+- probing.numcliquefails = 3: number of times clique probing may fail before being disabled (PAPILO_API_VERSION 12)
+- probing.propagate_cliques = 1: should the clique table be used for propagation (PAPILO_API_VERSION 14)
+- probing.clique_work_per_row = 10: maximal number of nonzeros per row of the problem in the columns of the probed cliques (PAPILO_API_VERSION 14)
+- gf2.enabled = 1: is presolver gf2 enabled  [Boolean: {0,1}] (PAPILO_API_VERSION 13)
+- gf2.limit = 1000: Upper bound on the number of constraints considered during GF2 presolver processing (PAPILO_API_VERSION 13)
+- presolve.do_init_update_impl_and_clique_table = false: do not initialize the Impl- and Clique Table (avoid overwriting one passed by the user)
+
+
 Data Structures
 ---------------
 
 Build system
 ------------
+
+- add option SYSTEM_FMT to link FMT library of system instead of bundled headers
 
 Fixed bugs
 ----------
@@ -32,12 +53,47 @@ Miscellaneous
 
 @page RN30 Release notes for PAPILO 3.0
 
+@section RN303 PaPILO 3.0.3
+
+Fixed bugs
+----------
+
+
+@section RN302 PaPILO 3.0.2
+
+Fixed bugs
+----------
+
+- ProblemUpdate: synchronize last_changed_activities and current_changed_activities after aggregate(), sparsify(), and change_coefficient() to flush changes completely
+- ConstraintMatrix: allow using last remaining slots in sparse matrix storage by relaxing addition rejection to full vectors
+- SingleRow: restrict redundancy definition from feasibility to epsilon tolerance for numerical stability
+- SingletonStuffing: include rhs into suitable-check
+- OpbWriter: fixed bug where negative numbers where not correctly casted in the objective offset
+- disable deprecated iterators in fmt external to support modern MSVC
+- apply additional MSVC compiler flags for C++ code only
+
+
+@section RN301 PaPILO 3.0.1
+
+Fixed bugs
+----------
+
+- issue warning if PaPILO is not build with Boost iostreams but user attempts to parse compressed file
+- Probing: correct index in binary column restriction
+- RoundingSAT: update interface
+
+
 @section RN300 PaPILO 3.0.0
 
 License changes
 ---------------
 
 - The license of PaPILO has changed to the Apache License 2.0.
+
+Features
+--------------
+
+- MPS Parser can now handle maximization problem (OBJSENSE MAX) (PAPILO_API_VERSION 11)
 
 Interface changes
 -----------------
@@ -57,13 +113,6 @@ Interface changes
 - dualinfer.minboundred = 0.001: minimum relative reduction to accept a bound change in dualinfer
 - presolve.max_reduction_seq = 1000000000: abort the sequential executed presolver after a specified number of reductions (PAPILO_API_VERSION 9)
 - cliquemerging.maxcalls = 1 : maximum number of calls to the clique merging presolver (PAPILO_API_VERSION 10)
--probing.maxCliqueLength = 150: maximal size of cliques that are probed on (PAPILO_API_VERSION 11)
--probing.max_probed_clique_vars = 3000: maximal number of variables in cliques that are probed on (PAPILO_API_VERSION 11)
--probing.ratiocoveredcliquevars = 2: maximal ratio of variables in clique that are also covered by other probed cliques (PAPILO_API_VERSION 11)
--probing.initialbatchsize = 2: initial number of probed cliques (PAPILO_API_VERSION 11)
--probing.cliquereductionfactor = 3: number of reductions per variable in probed clique to deem clique probing successful (PAPILO_API_VERSION 11)
--probing.minabortedvariables = 0: minimum number of variables left in clique before we consider abort probing on the clique (PAPILO_API_VERSION 11)
--probing.numcliquefails = 0: number of times clique probing may fail before being disabled (PAPILO_API_VERSION 11)
 
 Data Structure:
 ------------
@@ -78,6 +127,7 @@ Build system
 - for cmake >= 3.30, CMP0167 is enforced and BOOST_ROOT no longer supported; use Boost_DIR instead with these cmake versions
 - disabled default solvers and require linking when enabled
 - recognize also Gurobi 10 to 13 libs automatically
+- use the Boost version of pdqsort; require Boost >= 1.67
 
 Miscellaneous
 -------------

@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -234,7 +234,7 @@ DualInfer<REAL>::execute( const Problem<REAL>& problem,
           c );
    }
 
-   pdqsort( checkRedundantBounds.begin(), checkRedundantBounds.end(),
+   boost::sort::pdqsort( checkRedundantBounds.begin(), checkRedundantBounds.end(),
             []( std::pair<int, int> c1, std::pair<int, int> c2 ) {
                return c1.first < c2.first;
             } );

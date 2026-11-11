@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -50,6 +50,7 @@
 #include "papilo/presolvers/DualInfer.hpp"
 #include "papilo/presolvers/FixContinuous.hpp"
 #include "papilo/presolvers/FreeVarSubstitution.hpp"
+#include "papilo/presolvers/GF2.hpp"
 #include "papilo/presolvers/ImplIntDetection.hpp"
 #include "papilo/presolvers/ParallelColDetection.hpp"
 #include "papilo/presolvers/ParallelRowDetection.hpp"
@@ -112,6 +113,7 @@ class Presolve
       addPresolveMethod( uptr( new SimplifyInequalities<REAL>() ) );
       addPresolveMethod( uptr( new SimpleSubstitution<REAL>() ) );
       addPresolveMethod( uptr( new CliqueMerging<REAL>() ) );
+      addPresolveMethod( uptr( new GF2<REAL>() ) );
 
       //exhaustive presolvers
       addPresolveMethod( uptr( new ImplIntDetection<REAL>() ) );
@@ -438,7 +440,8 @@ Presolve<REAL>::apply( Problem<REAL>& problem, bool store_dual_postsolve )
       Vec<REAL>& rhsVals = constraintMatrix.getRightHandSides();
       Vec<RowFlags>& rflags = constraintMatrix.getRowFlags();
       const Vec<int>& rowsize = constraintMatrix.getRowSizes();
-
+      if (!presolveOptions.do_init_update_impl_and_clique_table)
+         problem.init_impl_and_clique_table(num);
 
       PresolveResult<REAL> result;
 
@@ -731,7 +734,7 @@ Presolve<REAL>::apply( Problem<REAL>& problem, bool store_dual_postsolve )
                Vec<int> dependentFreeCols;
                double factorTime = 0.0;
                msg.info(
-                   "found {} free columns, checking for linear dependency\n",
+                   "found {} free columns ({} nonzeros), checking for linear dependency\n",
                    freeCols.size(), freeColNnz );
 
                {
@@ -1520,9 +1523,11 @@ Presolve<REAL>::logStatus( ProblemUpdate<REAL>& problem_update,
       postsolve.undo( empty_sol, solution, postsolveStorage );
       const Problem<REAL>& origprob = postsolveStorage.getOriginalProblem();
       REAL origobj = origprob.computeSolObjective( solution.primal );
+      if( origprob.is_objective_negated() )
+         origobj *= -1;
       msg.info(
           "problem is solved [optimal solution found] [objective value: {} (double precision)]\n",
-          (double) origobj );
+          static_cast<double>( origobj ) );
       problem_update.getCertificateInterface()->log_solution( solution, problem.getVariableNames(), origobj );
    }
    else

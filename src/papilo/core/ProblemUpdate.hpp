@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -41,7 +41,6 @@
 #include "papilo/misc/Num.hpp"
 #include "papilo/verification/EmptyCertificate.hpp"
 #include "papilo/verification/VeriPb.hpp"
-#include <cstdint>
 #include <random>
 
 namespace papilo
@@ -473,7 +472,7 @@ class ProblemUpdate
    };
 
    void
-   shuffle( std::ranlux24& random_generator, Vec<int>& array );
+   shuffle( boost::random::ranlux24& random_generator, Vec<int>& array );
 };
 
 #ifdef PAPILO_USE_EXTERN_TEMPLATES
@@ -502,7 +501,7 @@ ProblemUpdate<REAL>::ProblemUpdate(
 
 
 
-   std::ranlux24 randgen( _presolveOptions.randomseed );
+   boost::random::ranlux24 randgen( _presolveOptions.randomseed );
    random_col_perm.resize( _problem.getNCols() );
    for( int i = 0; i < _problem.getNCols(); ++i )
       random_col_perm[i] = i;
@@ -532,7 +531,7 @@ ProblemUpdate<REAL>::ProblemUpdate(
    lastcompress_ndelcols = 0;
    lastcompress_ndelrows = 0;
 
-   std::ranlux24 randgen( _presolveOptions.randomseed );
+   boost::random::ranlux24 randgen( _presolveOptions.randomseed );
    random_col_perm.resize( _problem.getNCols() );
    for( int i = 0; i < _problem.getNCols(); ++i )
       random_col_perm[i] = i;
@@ -547,7 +546,7 @@ ProblemUpdate<REAL>::ProblemUpdate(
 
 template <typename REAL>
 void
-ProblemUpdate<REAL>::shuffle( std::ranlux24& random_generator, Vec<int>& array )
+ProblemUpdate<REAL>::shuffle( boost::random::ranlux24& random_generator, Vec<int>& array )
 {
    int tmp;
    int i;
@@ -2156,13 +2155,16 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
             matrix_buffer.addEntry( reduction.row, reduction.col, reduction.newval );
          else
          {
+            int nchanged = current_changed_activities.size();
             bool successful = constraintMatrix.change_coefficient(
                 num, reduction.row, reduction.col, reduction.newval,
                 problem.getVariableDomains(), intbuffer, realbuffer,
-                last_changed_activities, problem.getRowActivities(),
+                current_changed_activities, problem.getRowActivities(),
                 stats.nrounds );
             if( !successful )
                return ApplyResult::kRejected ;
+            while( nchanged < (int)current_changed_activities.size() )
+               last_changed_activities.push_back( current_changed_activities[nchanged++] );
          }
 
          auto& next_reduction = *(iter+1);
@@ -2320,6 +2322,7 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
             assert(
                 !cflags[col].test( ColFlag::kSubstituted, ColFlag::kFixed ) );
             cflags[col].set( ColFlag::kSubstituted );
+            problem.notify_CliqueTable_about_substituted_column( col );
 
             REAL old_obj_coeff = objective.coefficients[col];
             // change the objective coefficients and offset
@@ -2349,11 +2352,14 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
 
             // make the changes in the constraint matrix
+            int nchanged = current_changed_activities.size();
             constraintMatrix.aggregate(
                 num, col, rowvec, eqRHS, problem.getVariableDomains(),
-                intbuffer, realbuffer, tripletbuffer, last_changed_activities,
+                intbuffer, realbuffer, tripletbuffer, current_changed_activities,
                 problem.getRowActivities(), singletonRows, singletonColumns,
                 emptyColumns, stats.nrounds );
+            while( nchanged < (int)current_changed_activities.size() )
+               last_changed_activities.push_back( current_changed_activities[nchanged++] );
 
             stats.ncoefchgs += row_length * nbrelevantrows;
 
@@ -2394,6 +2400,10 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
             assert( !cflags[col].test( ColFlag::kInactive ) );
             cflags[col].set( ColFlag::kSubstituted );
+            // triggered by SingletonCols and SingletonStuffing: the (implied
+            // free) singleton column is determined by the equality row, hence
+            // its literals must not be propagated via the clique table anymore
+            problem.notify_CliqueTable_about_substituted_column( col );
 
             const auto rowvec =
                 constraintMatrix.getRowCoefficients( equalityrow );
@@ -2434,8 +2444,7 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
             const int length = rowvec.getLength();
             const int* indices = rowvec.getIndices();
 
-            msg.detailed( "modified columns: ", ColReduction::SUBSTITUTE, col,
-                          equalityrow );
+            msg.detailed( "modified columns: " );
             for( int j = 0; j != length; ++j )
             {
                msg.detailed( "{},", indices[j] );
@@ -2481,6 +2490,7 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
 
             ++stats.ndeletedcols;
+            problem.notify_CliqueTable_about_parallel_columns( col1, col2 );
              merge_parallel_columns( col1, col2, col2scale, constraintMatrix,
                                     lbs, ubs, cflags );
 
@@ -2579,6 +2589,7 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
                int length = colvec.getLength();
 
                cflags[col1].set( ColFlag::kSubstituted );
+               problem.notify_CliqueTable_about_substituted_column( col1 );
 
                if( cflags[col1].test( ColFlag::kIntegral ) )
                   --problem.getNumIntegralCols();
@@ -2612,11 +2623,14 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
                certificate_interface->substitute(col1, equalityLHS, offset, old_obj_coeff, problem, problem.getVariableNames(), postsolve.origcol_mapping);
 
                // perform changes in matrix and side
+               int nchanged = current_changed_activities.size();
                constraintMatrix.aggregate(
                    num, col1, equalityLHS, offset, problem.getVariableDomains(),
-                   intbuffer, realbuffer, tripletbuffer, last_changed_activities,
+                   intbuffer, realbuffer, tripletbuffer, current_changed_activities,
                    problem.getRowActivities(), singletonRows, singletonColumns,
                    emptyColumns, stats.nrounds );
+               while( nchanged < (int)current_changed_activities.size() )
+                  last_changed_activities.push_back( current_changed_activities[nchanged++] );
 
                // update col flags
                setColState( col1, State::kModified );
@@ -2924,14 +2938,17 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
                assert( candrow != eqrow );
 
+               int nchanged = current_changed_activities.size();
                int canceled = constraintMatrix.sparsify(
                    num, eqrow, scale, candrow, intbuffer, realbuffer,
-                   problem.getVariableDomains(), last_changed_activities,
+                   problem.getVariableDomains(), current_changed_activities,
                    problem.getRowActivities(), singletonRows, singletonColumns,
                    emptyColumns, stats.nrounds );
 
                if( canceled != 0 )
                {
+                  while( nchanged < (int)current_changed_activities.size() )
+                     last_changed_activities.push_back( current_changed_activities[nchanged++] );
                   setRowState( candrow, State::kModified );
                   certificate_interface->sparsify(eqrow, candrow, scale, problem);
                   msg.detailed( "modified rows: {}, \n", candrow );

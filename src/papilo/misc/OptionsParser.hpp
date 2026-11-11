@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -36,6 +36,12 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+// operator<< fallback removed in FMT 9
+#if FMT_VERSION >= 90000
+template <>
+struct fmt::formatter<boost::program_options::options_description> : fmt::ostream_formatter {};
+#endif
 
 namespace papilo
 {

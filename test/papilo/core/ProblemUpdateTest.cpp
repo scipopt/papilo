@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -22,11 +22,13 @@
 /*                                                                           */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "papilo/external/catch/catch_amalgamated.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemBuilder.hpp"
 #include "papilo/core/Reductions.hpp"
+#include "papilo/presolvers/DualInfer.hpp"
 #include "papilo/presolvers/ImplIntDetection.hpp"
+
+#include "papilo/external/catch/catch_amalgamated.hpp"
 
 namespace papilo
 {
@@ -37,10 +39,52 @@ Problem<double>
 setupProblemPresolveSingletonRowFixed();
 
 Problem<double>
-setupProblemWIthCliques();
+setupProblemWithCliques(Vec<double>& rhs, Vec<double>& lhs, Vec<double>& upperBounds, Vec<double>& lowerBounds, Vec<std::tuple<int, int, double>>& entries, Vec<uint8_t>& integral);
 
 Problem<double>
 setupProblemWithProbing();
+
+TEST_CASE( "trivial-presolve-empty-row", "[core]" )
+{
+   ProblemBuilder<double> problemBuilder;
+   problemBuilder.setNumRows( 1 );
+   problemBuilder.setNumCols( 3 );
+   problemBuilder.setColLbAll( { 0.0, 0.0, 0.0 } );
+   problemBuilder.setColUbAll( { 0.0, 0.0, 1.0 } );
+   problemBuilder.setObjAll( { 0.0, 0.0, 0.0 } );
+   problemBuilder.setRowLhsAll( { -1.0 } );
+   problemBuilder.setRowRhsAll( { 1.0 } );
+   problemBuilder.addEntryAll( { { 0, 0, 1.0 }, { 0, 1, 1.0 } } );
+
+   Num<double> num{};
+   Message msg{};
+   Problem<double> problem = problemBuilder.build();
+   problem.recomputeAllActivities();
+   Statistics statistics{};
+   PresolveOptions presolveOptions{};
+   PostsolveStorage<double> postsolve{ problem, num, presolveOptions };
+   ProblemUpdate<double> problemUpdate{ problem, postsolve, statistics, presolveOptions, num, msg };
+
+   problemUpdate.markColFixed( 0 );
+   problemUpdate.markColFixed( 1 );
+   REQUIRE( problem.getRowSizes()[0] == 2 );
+
+   PresolveStatus status = problemUpdate.trivialRowPresolve();
+   REQUIRE( status == PresolveStatus::kUnchanged );
+   REQUIRE( problem.getRowFlags()[0].test( RowFlag::kRedundant ) );
+
+   status = problemUpdate.flush( true );
+   REQUIRE( status == PresolveStatus::kReduced );
+   REQUIRE( problem.getRowSizes()[0] == -1 );
+
+   double time = 0.0;
+   Timer timer{ time };
+   Reductions<double> reductions{};
+   DualInfer<double> dualInfer{};
+   int cause = -1;
+   status = dualInfer.execute( problem, problemUpdate, num, reductions, timer, cause );
+   REQUIRE( status == PresolveStatus::kUnchanged );
+}
 
 TEST_CASE( "trivial-presolve-singleton-row", "[core]" )
 {
@@ -77,74 +121,248 @@ TEST_CASE( "trivial-presolve-singleton-row-pt-2", "[core]" )
    REQUIRE( problemUpdate.getSingletonCols().size() == 2 );
 }
 
-TEST_CASE( "clique-row-flag-detection1", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 0, num )  );
+TEST_CASE( "clique-detection-1", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x + y - z <= 1, z in [-1,1]
+      // z can take value 1 and relax the constraint:
+      // x + y - 1 <= 1  -> x + y <= 2
+      // Therefore x and y can both be 1 -> no clique
+      std::tuple<int, int, double>{ 0, 0, 1.0 },
+      std::tuple<int, int, double>{ 0, 1, 1.0 },
+      std::tuple<int, int, double>{ 0, 2, -1.0 },
+   };
+   Vec<uint8_t> integral{1,1,1};
+   Vec<double> lb{0,0,-1};
+   Vec<double> ub{1,1,1};
+   Vec<double> rhs{1};
+   Vec<double> lhs{-10};
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+   REQUIRE(problem.getCliqueTable().nCliques() == 0);
 }
 
-TEST_CASE( "clique-row-flag-detection2", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 1, num ) );
+TEST_CASE( "clique-detection-2", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // 1.5x + 2y + z <= 2, z in [0,5]
+      // z has a positive coefficient, therefore the best relaxation is z = 0:
+      // 1.5x + 2y <= 2
+      // 1.5 + 2 > 2, hence x and y cannot both be 1
+      // -> clique {x,y}
+      std::tuple<int, int, double>{ 0, 0, 1.5 },
+      std::tuple<int, int, double>{ 0, 1, 2.0 },
+      std::tuple<int, int, double>{ 0, 2, 1 },
+   };
+   Vec<uint8_t> integral{1,1,1};
+   Vec<double> lb{0,0,0};
+   Vec<double> ub{1,1,5};
+   Vec<double> rhs{2};
+   Vec<double> lhs{-10};
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+   REQUIRE(problem.getCliqueTable().nCliques() == 1);
+   REQUIRE(problem.getCliqueTable().getClique(0).size() == 2);
+   REQUIRE(problem.getCliqueTable().getClique(0)[0] == 1);
+   REQUIRE(problem.getCliqueTable().getClique(0)[1] == 0);
+   REQUIRE(problem.getCliqueTable().get_corresponding_row(0) == 0);
 }
 
-TEST_CASE( "clique-row-flag-detection3", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 2, num ) );
+TEST_CASE( "clique-detection-3", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x + 0.5y - b <= 1, b in [0,1]
+      // Best relaxation: b = 1
+      // x + 0.5y - 1 <= 1 -> x + 0.5y <= 2
+      // x = y = 1 is feasible
+      // -> no clique
+      std::tuple<int, int, double>{ 0, 0, 1 },
+      std::tuple<int, int, double>{ 0, 1, 0.5 },
+      std::tuple<int, int, double>{ 0, 2, -1 },
+   };
+   Vec<uint8_t> integral{1,1,1};
+   Vec<double> lb{0,0,0};
+   Vec<double> ub{1,1,1};
+   Vec<double> rhs{1};
+   Vec<double> lhs{-10};
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+   REQUIRE(problem.getCliqueTable().nCliques() == 0);
 }
 
-TEST_CASE( "clique-row-flag-detection4", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 3, num ) );
+TEST_CASE( "clique-detection-4", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x + y + d <= 1, d in [0,1]
+      // Best relaxation: d = 0
+      // x + y <= 1
+      // -> clique {x,y}
+      std::tuple<int, int, double>{ 0, 0, 1 },
+      std::tuple<int, int, double>{ 0, 1, 1 },
+      std::tuple<int, int, double>{ 0, 2, 1 },
+   };
+   Vec<uint8_t> integral{1,1,1};
+   Vec<double> lb{0,0,0};
+   Vec<double> ub{1,1,1};
+   Vec<double> rhs{1};
+   Vec<double> lhs{-10};
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+   REQUIRE(problem.getCliqueTable().nCliques() == 1);
+   REQUIRE(problem.getCliqueTable().getClique(0).size() == 3);
+   REQUIRE(problem.getCliqueTable().getClique(0)[0] == 0);
+   REQUIRE(problem.getCliqueTable().getClique(0)[1] == 1);
+   REQUIRE(problem.getCliqueTable().getClique(0)[2] == 2);
+   REQUIRE(problem.getCliqueTable().get_corresponding_row(0) == 0);
 }
 
-TEST_CASE( "clique-row-flag-detection5", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 4, num ) );
+TEST_CASE( "clique-detection-5", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x - y <= 0
+      // -> clique x, not y
+      std::tuple<int, int, double>{ 0, 0, 1 },
+      std::tuple<int, int, double>{ 0, 1, -1 },
+   };
+   Vec<uint8_t> integral{1,1};
+   Vec<double> lb{0,0};
+   Vec<double> ub{1,1};
+   Vec<double> rhs{-1};
+   Vec<double> lhs{-10};
+
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+
+   REQUIRE(problem.getCliqueTable().nCliques() == 1);
 }
 
-TEST_CASE( "clique-row-flag-detection6", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 5, num ) );
+
+TEST_CASE( "clique-detection-6", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x + y + z <= 2
+      // only forbids all three variables being one
+      // no pairwise conflict
+      std::tuple<int, int, double>{0,0,1},
+      std::tuple<int, int, double>{0,1,1},
+      std::tuple<int, int, double>{0,2,1},
+   };
+   Vec<uint8_t> integral{1,1,1};
+   Vec<double> lb{0,0,0};
+   Vec<double> ub{1,1,1};
+   Vec<double> rhs{2};
+   Vec<double> lhs{-10};
+
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+
+   REQUIRE(problem.getCliqueTable().nCliques() == 0);
 }
 
-TEST_CASE( "clique-row-flag-detection7", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 6, num ) );
+
+TEST_CASE( "clique-detection-7", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x + y <= 1
+      std::tuple<int, int, double>{0,0,1},
+      std::tuple<int, int, double>{0,1,1},
+
+      // z + w <= 1
+      std::tuple<int, int, double>{1,2,1},
+      std::tuple<int, int, double>{1,3,1},
+   };
+
+   Vec<uint8_t> integral{1,1,1,1};
+   Vec<double> lb{0,0,0,0};
+   Vec<double> ub{1,1,1,1};
+   Vec<double> rhs{1,1};
+   Vec<double> lhs{-10,-10};
+
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+
+   REQUIRE(problem.getCliqueTable().nCliques() == 2);
 }
 
-TEST_CASE( "clique-row-flag-detection8", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 7, num ) );
+
+TEST_CASE( "clique-detection-8", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x + y <= 1
+      std::tuple<int, int, double>{0,0,1},
+      std::tuple<int, int, double>{0,1,1},
+   };
+
+   // y is integer but not binary
+   Vec<uint8_t> integral{1,1};
+   Vec<double> lb{0,0};
+   Vec<double> ub{1,2};
+   Vec<double> rhs{1};
+   Vec<double> lhs{-10};
+
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+
+   REQUIRE(problem.getCliqueTable().nCliques() == 0);
 }
 
-TEST_CASE( "clique-row-flag-detection9", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWIthCliques();
-   REQUIRE( problem.is_clique( problem.getConstraintMatrix(), 8, num ) );
+
+TEST_CASE( "clique-detection-9", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // 0.5x + 0.5y <= 0.99
+      // x=y=1 gives 1 > 0.99
+      // -> clique
+      std::tuple<int, int, double>{0,0,0.5},
+      std::tuple<int, int, double>{0,1,0.5},
+   };
+
+   Vec<uint8_t> integral{1,1};
+   Vec<double> lb{0,0};
+   Vec<double> ub{1,1};
+   Vec<double> rhs{0.99};
+   Vec<double> lhs{-10};
+
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+
+   REQUIRE(problem.getCliqueTable().nCliques() == 1);
 }
 
-TEST_CASE( "clique-row-flag-detection10", "[core]" )
-{
-   Num<double> num{};
-   Problem<double> problem = setupProblemWithProbing();
-   REQUIRE( !problem.is_clique( problem.getConstraintMatrix(), 0, num ) );
+
+TEST_CASE( "clique-detection-10", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x + y <= 1
+      // continuous variables should not create cliques
+      std::tuple<int, int, double>{0,0,1},
+      std::tuple<int, int, double>{0,1,1},
+   };
+
+   Vec<uint8_t> integral{0,0};
+   Vec<double> lb{0,0};
+   Vec<double> ub{1,1};
+   Vec<double> rhs{1};
+   Vec<double> lhs{-10};
+
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+
+   REQUIRE(problem.getCliqueTable().nCliques() == 0);
+}
+
+
+TEST_CASE( "clique-detection-11", "[core]") {
+   Vec<std::tuple<int, int, double>> entries{
+      // x1+x2+x3+x4 <= 1
+      // all variables mutually exclusive
+      std::tuple<int, int, double>{0,0,1},
+      std::tuple<int, int, double>{0,1,1},
+      std::tuple<int, int, double>{0,2,1},
+      std::tuple<int, int, double>{0,3,1},
+   };
+
+   Vec<uint8_t> integral{1,1,1,1};
+   Vec<double> lb{0,0,0,0};
+   Vec<double> ub{1,1,1,1};
+   Vec<double> rhs{1};
+   Vec<double> lhs{-10};
+
+   auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+   problem.init_clique_table({});
+
+   REQUIRE(problem.getCliqueTable().nCliques() == 1);
+   REQUIRE(problem.getCliqueTable().getClique(0).size() == 4);
 }
 
 Problem<double>
@@ -253,59 +471,23 @@ setupProblemPresolveSingletonRowFixed()
    problem.getConstraintMatrix().modifyLeftHandSide( 1,num, rhs[1] );
    return problem;
 }
+
+
+
 Problem<double>
-setupProblemWIthCliques()
+setupProblemWithCliques(Vec<double>& rhs, Vec<double>& lhs, Vec<double>& upperBounds, Vec<double>& lowerBounds, Vec<std::tuple<int, int, double>>& entries, Vec<uint8_t>& integral)
 {
    Num<double> num{};
-   const Vec<double> coefficients{ 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0 };
-   Vec<std::string> rowNames{ "A1", "A2", "A3", "A4", "A5",
-                              "A6", "A7", "A8", "A9" };
-   Vec<std::string> columnNames{ "x", "y", "z", "a", "b", "c", "d" };
-   const Vec<double> rhs{ 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
-   const Vec<double> lhs{ -10.0, -10.0, -10.0, -10.0, -10.0,
-                          -10.0, -10.0, -10.0, -10.0 };
-   const Vec<double> upperBounds{ 1.0, 1.0, 0.0, 5.0, 1.0, 0.0, 1.0 };
-   const Vec<double> lowerBounds{ 0.0, 0.0, -1.0, 0.0, 0.0, -5.0, 0.0 };
-   Vec<uint8_t> integral = Vec<uint8_t>{ 1, 1, 1, 1, 0, 1, 1 };
+   const Vec<double> coefficients(upperBounds.size());
+   Vec<std::string> rowNames(rhs.size(), "");
+   Vec<std::string> columnNames(upperBounds.size(), "");
+   // const Vec<double> rhs{ 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0 };
+   // const Vec<double> lhs{ -10.0, -10.0, -10.0, -10.0, -10.0, -10.0, -10 };
+   // const Vec<double> upperBounds{ 1.0, 1.0, 1.0, 5.0, 1.0, 0.0, 1.0 };
+   // const Vec<double> lowerBounds{ 0.0, 0.0, -1.0, 0.0, 0.0, -5.0, 0.0 };
+   // Vec<uint8_t> integral = Vec<uint8_t>{ 1, 1, 1, 1, 0, 1, 1 };
 
-   Vec<std::tuple<int, int, double>> entries{
-       std::tuple<int, int, double>{ 0, 0, 1.0 },
-       std::tuple<int, int, double>{ 0, 1, 1.0 },
-       std::tuple<int, int, double>{ 0, 2, -1.0 },
-       // First Row is a SOS1, but not a Clique
-       std::tuple<int, int, double>{ 1, 0, 1.0 },
-       std::tuple<int, int, double>{ 1, 1, 1.0 },
-       std::tuple<int, int, double>{ 1, 2, -1.0 },
-       // Second Row is not a Clique, not SOS1
-       std::tuple<int, int, double>{ 2, 0, 1.0 },
-       std::tuple<int, int, double>{ 2, 1, 2.0 },
-       std::tuple<int, int, double>{ 2, 2, -1.5 },
-       // Third Row is a SOS1, but no Clique
-       std::tuple<int, int, double>{ 3, 0, 1.5 },
-       std::tuple<int, int, double>{ 3, 1, 2.0 },
-       std::tuple<int, int, double>{ 3, 3, 1.0 },
-       // Fourth row is a SOS1 but no clique
-       std::tuple<int, int, double>{ 4, 0, 2.0 },
-       std::tuple<int, int, double>{ 4, 1, 1.0 },
-       std::tuple<int, int, double>{ 4, 2, -1.0 },
-       // Fifth Row is not a Clique, no SOS1
-       std::tuple<int, int, double>{ 5, 0, 1.0 },
-       std::tuple<int, int, double>{ 5, 1, 0.5 },
-       std::tuple<int, int, double>{ 5, 4, -1.0 },
-       // Sixth Row is not a Clique, no SOS1
-       std::tuple<int, int, double>{ 6, 0, -5.0 },
-       std::tuple<int, int, double>{ 6, 2, 6.0 },
-       std::tuple<int, int, double>{ 6, 5, 5.5 },
-       // Seventh Row is not a Clique, but a SOS1
-       std::tuple<int, int, double>{ 7, 0, -5.0 },
-       std::tuple<int, int, double>{ 7, 2, 6.0 },
-       std::tuple<int, int, double>{ 7, 5, 5.0 },
-       // Eigth Row is not a Clique, no SOS1
-       std::tuple<int, int, double>{ 8, 0, 1.0 },
-       std::tuple<int, int, double>{ 8, 1, 1.0 },
-       std::tuple<int, int, double>{ 8, 6, 1.0 },
-       // Ninth Row is a clique, no SOS1
-   };
+
 
    ProblemBuilder<double> pb;
    pb.reserve( (int)entries.size(), (int)rowNames.size(),

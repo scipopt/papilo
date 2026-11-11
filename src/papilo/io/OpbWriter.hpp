@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -113,7 +113,11 @@ struct OpbWriter
 
       fmt::print( out, "* #variable= {} #constraint= {}\n",
                   getVars( prob, col_mapping ), getRows( prob ) );
-      fmt::print( out, "* Objective Offset {}\n", boost::multiprecision::cpp_int( abs(prob.getObjective().offset) ).str() );
+      std::string offset_string;
+      if (prob.getObjective().offset != 0) {
+         offset_string = prob.getObjective().offset >= 0? "+" : "-" + boost::multiprecision::cpp_int( abs(prob.getObjective().offset) ).str();
+         fmt::print( out, "* Objective Offset {}\n", offset_string);
+      }
 
       bool obj_has_nonzeros = false;
       if( obj.offset == 0 )
@@ -136,9 +140,10 @@ struct OpbWriter
             REAL coef = obj.coefficients[i];
             if( coef == 0 )
                continue;
-            fmt::print( out, "{}{} {} ", coef > 0 ? "+" : "-", boost::multiprecision::cpp_int( abs(coef) ).str(),
+            fmt::print( out, "{}{} {} ", !prob.is_objective_negated() == (coef > 0) ? "+" : "-", boost::multiprecision::cpp_int( abs(coef) ).str(),
                         varnames[col_mapping[i]] );
          }
+         fmt::print(out, " {}", offset_string);
          fmt::print( out, ";\n" );
       }
 

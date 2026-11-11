@@ -1,4 +1,4 @@
-find_package(Boost REQUIRED OPTIONAL_COMPONENTS serialization program_options iostreams)
+find_package(Boost ${BOOST_MIN_VERSION} REQUIRED OPTIONAL_COMPONENTS iostreams program_options serialization)
 
 if (TARGET papilolib)
     set(PAPILOLIB_TESTS
@@ -35,6 +35,7 @@ add_executable(unit_test TestMain.cpp
 
         papilo/core/MatrixBufferTest.cpp
         papilo/core/SparseStorageTest.cpp
+        papilo/core/ConstraintMatrixTest.cpp
         papilo/core/PresolveTest.cpp
         papilo/core/ProblemUpdateTest.cpp
         papilo/misc/VectorUtilsTest.cpp
@@ -56,6 +57,7 @@ add_executable(unit_test TestMain.cpp
         papilo/presolve/SimplifyInequalitiesTest.cpp
         papilo/presolve/SparsifyTest.cpp
         papilo/presolve/CliqueMergingTest.cpp
+        papilo/presolve/GF2Test.cpp
 
         ${BOOST_REQUIRED_TEST_FILES}
         ${PAPILOLIB_TEST_FILE})
@@ -78,18 +80,20 @@ set(unit_tests
         "presolve-activity-is-updated-correctly-huge-values"
 
         #ProblemUpdate
+        "trivial-presolve-empty-row"
         "trivial-presolve-singleton-row"
         "trivial-presolve-singleton-row-pt-2"
-        "clique-row-flag-detection1"
-        "clique-row-flag-detection2"
-        "clique-row-flag-detection3"
-        "clique-row-flag-detection4"
-        "clique-row-flag-detection5"
-        "clique-row-flag-detection6"
-        "clique-row-flag-detection7"
-        "clique-row-flag-detection8"
-        "clique-row-flag-detection9"
-        "clique-row-flag-detection10"
+        "clique-detection-1"
+        "clique-detection-2"
+        "clique-detection-3"
+        "clique-detection-4"
+        "clique-detection-5"
+        "clique-detection-6"
+        "clique-detection-7"
+        "clique-detection-8"
+        "clique-detection-9"
+        "clique-detection-10"
+        "clique-detection-11"
 
         "problem-comparisons"
 
@@ -169,6 +173,14 @@ set(unit_tests
         "failed-path-probing-on-not-binary-variables"
         "clique-probing-1"
         "clique-probing-2"
+        "clique-probing-fixed-column-in-clique-table"
+        "clique-probing-removed-column-in-clique-table"
+        "clique-probing-clique-shrinks-to-single-literal"
+        "clique-probing-equation-with-removed-column-is-no-equation"
+        "clique-probing-negated-literals"
+        "clique-probing-removed-column-is-ignored"
+        "clique-probing-tightens-knapsack-row"
+        "clique-probing-upgrades-clique-to-equation"
 
         #Singleton Column
         "happy-path-singleton-column"
@@ -180,6 +192,7 @@ set(unit_tests
 
         #Singleton Stuffing
         "singleton-stuffing-make-sure-to-first-set-bounds-to-infinity"
+        "singleton-stuffing-ensure-integrality"
 
         #Simple Probing
         "simple-probing-trivial-example"
@@ -210,6 +223,8 @@ set(unit_tests
         "happy-path-sparsify"
         "happy-path-sparsify-two-equalities"
         "failed-path-sparsify-if-misses-one-for-integer"
+
+        "happy-path-gf2"
 
         #CliqueMerging
         "clique-merging-basic"

@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -36,7 +36,7 @@
 #define PAPILO_VERSION_PATCH 0
 #define PAPILO_VERSION_TWEAK 0
 
-#define PAPILO_API_VERSION 11
+#define PAPILO_API_VERSION 14
 
 #undef PAPILO_GITHASH_AVAILABLE
 #undef PAPILO_GITHASH

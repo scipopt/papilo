@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -102,7 +102,7 @@ struct RowActivity
              num.isSafeLT( max, lhs ) )
             return RowStatus::kInfeasible;
 
-         if( ninfmin == 0 && num.isFeasGE( min, lhs ) )
+         if( ninfmin == 0 && num.isGE( min, lhs ) )
             status = RowStatus::kRedundantLhs;
          else
             status = RowStatus::kUnknown;
@@ -114,7 +114,7 @@ struct RowActivity
              num.isSafeGT( min, rhs ) )
             return RowStatus::kInfeasible;
 
-         if( ninfmax == 0 && num.isFeasLE( max, rhs ) )
+         if( ninfmax == 0 && num.isLE( max, rhs ) )
          {
             if( status == RowStatus::kUnknown )
                status = RowStatus::kRedundantRhs;

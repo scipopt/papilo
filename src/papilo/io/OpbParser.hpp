@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -30,7 +30,6 @@
 #include "papilo/core/Objective.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/VariableDomains.hpp"
-#include "papilo/external/pdqsort/pdqsort.h"
 #include "papilo/io/BoundType.hpp"
 #include "papilo/io/ParseKey.hpp"
 #include "papilo/misc/Flags.hpp"
@@ -42,6 +41,7 @@
 #include <boost/dynamic_bitset.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
 #include <boost/optional.hpp>
+#include <boost/sort/pdqsort/pdqsort.hpp>
 #include <boost/spirit/include/qi.hpp>
 #include <boost/utility/string_ref.hpp>
 #include <fstream>
@@ -90,7 +90,7 @@ class OpbParser
 
       assert(static_cast<int>(parser.coeffobj.size()) == parser.nCols);
 
-      Vec<REAL> obj_vec( size_t( parser.nCols ), REAL{ 0.0 } );
+      Vec<REAL> obj_vec( static_cast<size_t>( parser.nCols ), REAL{ 0.0 } );
 
       for( auto i : parser.coeffobj )
          obj_vec[i.first] = i.second;
@@ -368,7 +368,6 @@ OpbParser<REAL>::parseObjective( std::string& line )
          return ParseKey::kFail;
       }
 
-   REAL offset = 0;
    std::pair<bool, REAL> result;
    for( int counter = 0; counter < (long long)tokens.size(); counter += 2 )
    {
@@ -386,7 +385,6 @@ OpbParser<REAL>::parseObjective( std::string& line )
       {
          negated = true;
          var = var.substr( 1 );
-         offset += coef;
       }
       if( var.empty() || var[0] != 'x' )
       {

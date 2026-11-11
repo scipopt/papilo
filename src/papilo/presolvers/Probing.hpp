@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -58,14 +58,16 @@ class Probing : public PresolveMethod<REAL>
    int maxinitialbadgesize = 1000;
    int minbadgesize = 10;
    int max_badge_size = DEFAULT_MAX_BADGE_SIZE;
+   bool propagate_cliques = true;
    double mincontdomred = 0.3;
    int maxCliqueLength = 150;
    int max_probed_clique_vars = 3000;
-   int ratiocoveredcliquevars = 2;
-   int initialbatchsize = 2;
+   int clique_work_per_row = 10;
+   int ratiocoveredcliquevars = 10;
+   int initialbatchsize = 4;
    int cliquereductionfactor = 3;
    int minabortedvariables = 0;
-   int numcliquefails = 0;
+   int numcliquefails = 3;
 
  public:
    Probing() : PresolveMethod<REAL>()
@@ -94,7 +96,7 @@ class Probing : public PresolveMethod<REAL>
       nprobedcliques.clear();
       unsuccessfulcliqueprobing = 0;
       nprobed.resize( problem.getNCols(), 0 );
-      nprobedcliques.resize( problem.getNRows(), 0 );
+      nprobedcliques.resize( problem.getCliqueTable().nCliques(), 0 );
 
       Message::debug( this, "initialized nprobed vector to size {}\n",
                       nprobed.size() );
@@ -120,6 +122,10 @@ class Probing : public PresolveMethod<REAL>
                              "a single badge of candidates (-1, 0: unlimited)",
                              max_badge_size, DEFAULT_MAX_BADGE_SIZE );
 
+      paramSet.addParameter( "probing.propagate_cliques",
+                       "should the clique table be used for propagation",
+                       propagate_cliques );
+
       paramSet.addParameter(
           "probing.mincontdomred",
           "minimum fraction of domain that needs to be reduced for continuous "
@@ -133,6 +139,10 @@ class Probing : public PresolveMethod<REAL>
       paramSet.addParameter( "probing.max_probed_clique_vars",
                              "maximal number of variables in cliques that are probed on ",
                              max_probed_clique_vars, 3000 );
+
+      paramSet.addParameter( "probing.clique_work_per_row",
+                             "maximal number of nonzeros per row of the problem in the columns of the probed cliques ",
+                             clique_work_per_row, 1 );
 
       paramSet.addParameter( "probing.ratiocoveredcliquevars",
                              "maximal ratio of variables in clique that are also covered by other probed cliques ",
@@ -167,6 +177,26 @@ class Probing : public PresolveMethod<REAL>
 
    void
    set_max_badge_size( int val );
+
+   void set_propagate_cliques( bool val );
+
+   void
+   set_numcliquefails(int val)
+   {
+      this->numcliquefails = val;
+   }
+
+   void
+   set_initialbatchsize(int val)
+   {
+      this->initialbatchsize = val;
+   }
+
+   void
+   set_ratiocoveredcliquevars(int val)
+   {
+      this->ratiocoveredcliquevars = val;
+   }
 };
 
 #ifdef PAPILO_USE_EXTERN_TEMPLATES
@@ -182,7 +212,6 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                         const Num<REAL>& num, Reductions<REAL>& reductions,
                         const Timer& timer, int& reason_of_infeasibility )
 {
-   //auto initstarttime = timer.getTime();
    if( problem.getNumIntegralCols() == 0 )
       return PresolveStatus::kUnchanged;
 
@@ -201,24 +230,48 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    const auto& colperm = problemUpdate.getRandomColPerm();
 
    const int nrows = problem.getNRows();
+   const CliqueTable& cliqueTable = problem.getCliqueTable();
+   const int ncliques = cliqueTable.nCliques();
+   // (clique index in the clique table, (score, is equation))
    Vec<std::pair<int,std::pair<int,bool>>> cliques;
-   cliques.reserve( nrows );
+   cliques.reserve( ncliques );
+   // literals of the loaded cliques without the removed columns, indexed by
+   // the clique index in the clique table
+   Vec<Vec<int>> cliqueLits;
    Vec<int> probing_cands;
    probing_cands.reserve( ncols );
-   std::cout<<"\nNumber of unsuccessful clique probing attempts:" << unsuccessfulcliqueprobing;
 
-   if( unsuccessfulcliqueprobing <= numcliquefails )
+   if( unsuccessfulcliqueprobing <= numcliquefails && cliqueTable.ncols() == ncols )
    {
-      //auto cliquefindstarttime = timer.getTime();
-      for( int row = 0; row != nrows; ++row )
+      cliqueLits.resize( ncliques );
+      for( int cl = 0; cl < ncliques; ++cl )
       {
-         assert( row >= 0 && row < nrows );
-         auto rowvec = consMatrix.getRowCoefficients( row );
-         auto cliquecheck = problem.is_clique_and_equation( consMatrix, row, num );
-         if( cliquecheck.first && rowvec.getLength() < maxCliqueLength )
+         const auto clique = cliqueTable.getClique( cl );
+         Vec<int>& lits = cliqueLits[cl];
+         lits.reserve( clique.size() );
+         for( const int lit : clique )
          {
-            cliques.emplace_back( row, std::make_pair(0, cliquecheck.second) );
+            const int col = varFromLit( lit, ncols ).first;
+            assert( col >= 0 && col < ncols );
+            if( cliqueTable.isColumnRemoved( col ) )
+               continue;
+            assert( cflags[col].test( ColFlag::kIntegral ) &&
+                    !cflags[col].test( ColFlag::kLbInf, ColFlag::kUbInf ) &&
+                    lower_bounds[col] >= 0 && upper_bounds[col] <= 1 );
+            if( !isBinaryVariable( upper_bounds[col], lower_bounds[col],
+                                   colsize[col], cflags[col] ) )
+               continue;
+            lits.push_back( lit );
          }
+         const int cliquelen = static_cast<int>( lits.size() );
+         if( cliquelen <= 1 || cliquelen >= maxCliqueLength )
+         {
+            lits.clear();
+            continue;
+         }
+         const bool removedlits = cliquelen != static_cast<int>( clique.size() );
+         cliques.emplace_back(
+             cl, std::make_pair( 0, cliqueTable.cliqueIsEqual( cl ) && !removedlits ) );
       }
    }
 
@@ -247,12 +300,12 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                            []( int n ) { return n == 0; } ) );
    }
 
+   //TODO: think about this
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
-      if( nprobedcliques.empty() )
-      {
-         nprobedcliques.resize( size_t( nrows ), 0 );
-      }
+      // the clique table may have been compressed in the meantime
+      if( static_cast<int>( nprobedcliques.size() ) != ncliques )
+         nprobedcliques.assign( static_cast<size_t>(ncliques), 0 );
    }
 
 #ifdef PAPILO_TBB
@@ -285,10 +338,10 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
              for( int i = 0; i != rowlen; ++i )
              {
-                if( isBinaryVariable( upper_bounds[i], lower_bounds[i],
-                                      colsize[i], cflags[i] ) )
-                   binary_variables_in_row.emplace_back( rowvals[i],
-                                                         colinds[i] );
+                int c = colinds[i];
+                if( isBinaryVariable( upper_bounds[c], lower_bounds[c],
+                                      colsize[c], cflags[c] ) )
+                   binary_variables_in_row.emplace_back( rowvals[i], c );
              }
 
              const int nbinvarsrow =
@@ -297,7 +350,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
              if( nbinvarsrow == 0 )
                 continue;
 
-             pdqsort( binary_variables_in_row.begin(),
+             boost::sort::pdqsort( binary_variables_in_row.begin(),
                       binary_variables_in_row.end(),
                       []( const std::pair<REAL, int>& a,
                           const std::pair<REAL, int>& b )
@@ -363,56 +416,60 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       for( int clique = 0; clique < cliques.end() - cliques.begin(); ++clique )
 #endif
       {
-         assert( cliques[clique].first >= 0 && cliques[clique].first < nrows );
-         auto rowvec = consMatrix.getRowCoefficients( cliques[clique].first );
-         auto rowinds = rowvec.getIndices();
-         for( int ind = 0; ind < rowvec.getLength(); ++ind )
+         assert( cliques[clique].first >= 0 && cliques[clique].first < ncliques );
+         const Vec<int>& cliquelits = cliqueLits[cliques[clique].first];
+         for( const int lit : cliquelits )
          {
-            cliques[clique].second.first += probing_scores[rowinds[ind]];
-            assert( isBinaryVariable( problem.getUpperBounds()[rowinds[ind]], problem.getLowerBounds()[rowinds[ind]],
-            problem.getColSizes()[rowinds[ind]], problem.getColFlags()[rowinds[ind]]  ));
+            const int col = varFromLit( lit, ncols ).first;
+            cliques[clique].second.first += probing_scores[col];
+            assert( isBinaryVariable( problem.getUpperBounds()[col], problem.getLowerBounds()[col],
+            problem.getColSizes()[col], problem.getColFlags()[col]  ));
          }
          cliques[clique].second.first = cliques[clique].second.first
-         / ( rowvec.getLength() * ( nprobedcliques[cliques[clique].first] + 1 ) ) ;
+         / ( static_cast<int>( cliquelits.size() ) * ( nprobedcliques[cliques[clique].first] + 1 ) ) ;
       }
 #ifdef PAPILO_TBB
       } );
 #endif
 
-      pdqsort( cliques.begin(), cliques.end(),
+      boost::sort::pdqsort( cliques.begin(), cliques.end(),
       []( const std::pair<int,std::pair<int,bool>>& clique1, const std::pair<int,std::pair<int,bool>>& clique2 )
       {
          return clique1.second.first > clique2.second.first ;
       } );
 
       int cliquevars = 0;
+      int64_t cliquework = 0;
       Vec<bool> probedCliqueVars(ncols, false);
       probingCliques.reserve( cliques.end() - cliques.begin() );
       for( int clique = 0; clique < static_cast<int>(cliques.end() - cliques.begin()); ++clique )
       {
-         assert( cliques[clique].first >= 0 && cliques[clique].first < nrows );
-         auto rowvec = consMatrix.getRowCoefficients( cliques[clique].first );
-         auto rowinds = rowvec.getIndices();
+         assert( cliques[clique].first >= 0 && cliques[clique].first < ncliques );
+         const Vec<int>& cliquelits = cliqueLits[cliques[clique].first];
+         const int cliquelen = static_cast<int>( cliquelits.size() );
          int covered = 0;
-         for( int ind = 0; ind < rowvec.getLength() && ratiocoveredcliquevars * covered <= rowvec.getLength(); ++ind )
+         for( int ind = 0; ind < cliquelen && ratiocoveredcliquevars * covered <= cliquelen; ++ind )
          {
-            if( probedCliqueVars[rowinds[ind]] )
+            if( probedCliqueVars[varFromLit( cliquelits[ind], ncols ).first] )
                covered += 1;
          }
-         if( ratiocoveredcliquevars * covered <= rowvec.getLength() )
+         if( ratiocoveredcliquevars * covered <= cliquelen )
          {
-            assert( cliques[clique].first >= 0 && cliques[clique].first < nrows );
             probingCliques.emplace_back( cliques[clique].first, cliques[clique].second.second );
-            for( int ind = 0; ind < static_cast<int>(rowvec.getLength()); ++ind )
+            for( const int lit : cliquelits )
             {
-               if( !probedCliqueVars[rowinds[ind]] )
+               const int col = varFromLit( lit, ncols ).first;
+               if( !probedCliqueVars[col] )
                {
-                  probedCliqueVars[rowinds[ind]] = true;
+                  probedCliqueVars[col] = true;
                   cliquevars += 1;
+                  cliquework += colsize[col];
                }
             }
          }
-         if( cliquevars > max_probed_clique_vars)
+         if( cliquevars > max_probed_clique_vars ||
+             cliquework > static_cast<int64_t>( clique_work_per_row ) *
+                              problem.getNRows() )
          {
             break;
          }
@@ -420,17 +477,16 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    }
 
    std::set<int> probedvars;
-   int nprobedvars = 0;
    std::atomic_bool infeasible{ false };
    std::atomic_int infeasible_variable{ -1 };
    int batchend = 0;
    int totalnumpropagations = 0;
-   auto cliqueprobingtime = timer.getTime();
    Vec<CliqueProbingSubstitution<REAL>> cliquesubstitutions;
    Vec<CliqueProbingBoundChg<REAL>> cliqueBoundChanges;
    int ncliquefixings = 0;
    int ncliqueboundchgs = 0;
    int ncliquesubstitutions = 0;
+   int ncliquesidechgs = 0;
    int64_t amountofwork = 0;
 #ifdef PAPILO_TBB
    Vec<int> change_to_equation_comb;
@@ -471,13 +527,11 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 #endif
             {
                int clique = probingCliques[i].first;
-               assert( clique >= 0 && clique < nrows );
-               auto cliquevec = consMatrix.getRowCoefficients( clique );
-               auto cliqueind = cliquevec.getIndices();
-               auto cliquelen = cliquevec.getLength();
-               for( int j = 0; j < cliquelen; ++j )
+               assert( clique >= 0 && clique < ncliques );
+               const Vec<int>& cliquelits = cliqueLits[clique];
+               for( const int lit : cliquelits )
                {
-                  nprobed[cliqueind[j]] +=1;
+                  nprobed[varFromLit( lit, ncols ).first] +=1;
                }
                nprobedcliques[clique] += 1;
                CliqueProbingView<REAL> local_clique_probing_view( problem, num );
@@ -487,7 +541,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                if( infeasible.load( std::memory_order_relaxed ) )
                   break;
 
-               std::tuple<bool,bool,int> cliqueProbingResult = local_clique_probing_view.probeClique(clique, cliqueind, cliquelen,
+               std::tuple<bool,bool,int> cliqueProbingResult = local_clique_probing_view.probeClique(clique, cliquelits, static_cast<int>( cliquelits.size() ),
                   probing_cands, probingCliques[i].second, probing_scores, colsize, colperm, nprobed, cliquereductionfactor,
                   minabortedvariables );
 
@@ -508,7 +562,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                      {
                         local_clique_probing_view.resetClique();
                         infeasible.store( true, std::memory_order_relaxed );
-                        infeasible_variable.store( cliqueind[0] );
+                        infeasible_variable.store( varFromLit( cliquelits[0], ncols ).first );
                         break;
                      }
 #ifdef PAPILO_TBB
@@ -541,21 +595,25 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       totalnumpropagations += numpropagations;
 #endif
       };
-      auto cliqueprobinstarttime = timer.getTime();
 
       int batchsize = initialbatchsize;
       int batchstart = 0;
       batchend = std::min(batchstart + batchsize, static_cast<int>(probingCliques.end() - probingCliques.begin()));
       bool successlasttime = true;
+      int prevcliquebc = 0;
+      int prevcliquesubs = 0;
+      int prevnumpropagations = 0;
+      int64_t prevamountofwork = 0;
+      Vec<int> boundscanstamp( size_t( 2 * ncols ), 0 );
+      int boundscanepoch = 0;
 
       while( batchstart < static_cast<int>(probingCliques.end() - probingCliques.begin()) )
       {
          propagate_cliques( batchstart, std::min(batchend, static_cast<int>(probingCliques.end() - probingCliques.begin())) );
-
-#ifdef PAPILO_TBB
-         int numcliquereductions = 0;
          int numcliquebc = 0;
          int numcliquesubs = 0;
+#ifdef PAPILO_TBB
+         int numcliquereductions = 0;
          clique_probing_bound_changes.combine_each([&numcliquebc](
             Vec<CliqueProbingBoundChg<REAL>>& clique_probing_bound_changes_local) {
             numcliquebc += static_cast<int>(clique_probing_bound_changes_local.size());
@@ -569,23 +627,81 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
             amountofwork += work;
          });
          amounts_of_work.clear();
-         numcliquereductions = numcliquebc + numcliquesubs;
+         ++boundscanepoch;
+         int ndistinctcliquebc = 0;
+         clique_probing_bound_changes.combine_each(
+            [&ndistinctcliquebc, &boundscanstamp, boundscanepoch](
+               Vec<CliqueProbingBoundChg<REAL>>& clique_probing_bound_changes_local )
+            {
+               for( const CliqueProbingBoundChg<REAL>& boundChg :
+                       clique_probing_bound_changes_local )
+               {
+                  const size_t key =
+                      2 * static_cast<size_t>( boundChg.col ) + boundChg.upper;
+                  if( boundscanstamp[key] != boundscanepoch )
+                  {
+                     boundscanstamp[key] = boundscanepoch;
+                     ++ndistinctcliquebc;
+                  }
+               }
+            });
+         const int deltacliquebc = ndistinctcliquebc - prevcliquebc;
+         const int deltacliquesubs = numcliquesubs - prevcliquesubs;
+         const int deltanumpropagations =
+             totalnumpropagations - prevnumpropagations;
+         const int64_t deltaamountofwork = amountofwork - prevamountofwork;
+         prevcliquebc = ndistinctcliquebc;
+         prevcliquesubs = numcliquesubs;
+         prevnumpropagations = totalnumpropagations;
+         prevamountofwork = amountofwork;
+         numcliquereductions = deltacliquebc + deltacliquesubs;
          if( infeasible || numcliquereductions
-            <= totalnumpropagations * cliquereductionfactor )
+            <= deltanumpropagations * cliquereductionfactor )
 #else
          numcliquebc = static_cast<int>(clique_probing_bound_changes.size());
          numcliquesubs = static_cast<int>(clique_probing_subs.size());
-         if( infeasible || (numcliquebc + numcliquesubs)
-            <= totalnumpropagations * cliquereductionfactor )
+         ++boundscanepoch;
+         int ndistinctcliquebc = 0;
+         for( const CliqueProbingBoundChg<REAL>& boundChg :
+                 clique_probing_bound_changes )
+         {
+            const size_t key =
+                2 * static_cast<size_t>( boundChg.col ) + boundChg.upper;
+            if( boundscanstamp[key] != boundscanepoch )
+            {
+               boundscanstamp[key] = boundscanepoch;
+               ++ndistinctcliquebc;
+            }
+         }
+         const int deltacliquebc = ndistinctcliquebc - prevcliquebc;
+         const int deltacliquesubs = numcliquesubs - prevcliquesubs;
+         const int deltanumpropagations =
+             totalnumpropagations - prevnumpropagations;
+         const int64_t deltaamountofwork = amountofwork - prevamountofwork;
+         prevcliquebc = ndistinctcliquebc;
+         prevcliquesubs = numcliquesubs;
+         prevnumpropagations = totalnumpropagations;
+         prevamountofwork = amountofwork;
+         if( infeasible || (deltacliquebc + deltacliquesubs)
+            <= deltanumpropagations * cliquereductionfactor )
 #endif
          {
-            if( static_cast<double>(totalnumpropagations * consMatrix.getNnz() 
-            * ( 1 + numcliquebc + numcliquesubs ) ) / static_cast<double>(amountofwork) < 0.5 )
+            if( deltaamountofwork <= 0 ||
+                ( static_cast<double>(deltanumpropagations) * consMatrix.getNnz()
+            * ( 1 + deltacliquebc + deltacliquesubs ) )
+                    / static_cast<double>(deltaamountofwork) < 0.5 )
             {
-               std::cout<<"\nEarly clique probing abortion";
                earlycliqueabort = true;
                break;
-            }   
+            }
+            if( amountofwork > std::max<int64_t>(
+                    static_cast<int64_t>( consMatrix.getNnz() ) * 2, 10000 ) ||
+                amountofwork > std::max<int64_t>(
+                    static_cast<int64_t>( problem.getNRows() ) * 2000, 10000 ) )
+            {
+               earlycliqueabort = true;
+               break;
+            }
             if( !successlasttime )
                break;
             else
@@ -611,17 +727,15 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
          return PresolveStatus::kInfeasible;
       }
-      cliqueprobingtime = timer.getTime() - cliqueprobinstarttime;
       for( int clique = 0; clique < std::min(batchend, static_cast<int>(probingCliques.end() - probingCliques.begin())); ++clique )
       {
-         auto cliquevec = consMatrix.getRowCoefficients( probingCliques[clique].first );
-         auto cliqueind = cliquevec.getIndices();
+         const Vec<int>& cliquelits = cliqueLits[probingCliques[clique].first];
          for( int ind = 0; ind < finalinds[clique]; ++ind )
          {
-            probing_scores[cliqueind[ind]] = -100000;
-            probedvars.emplace(cliqueind[ind]);
+            const int col = varFromLit( cliquelits[ind], ncols ).first;
+            probing_scores[col] = -100000;
+            probedvars.emplace( col );
          }
-         nprobedvars += finalinds[clique];
       }
 
       ncliquesubstitutions = -cliquesubstitutions.size();
@@ -633,64 +747,125 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          result.insert(result.end(), b.begin(), b.end() );
          return result;
       } );
-      pdqsort( change_to_equation_comb.begin(), change_to_equation_comb.end() );
-      for( int i = 0; i < static_cast<int>(change_to_equation_comb.size()); ++i )
+#else
+      Vec<int>& change_to_equation_comb = change_to_equation;
+#endif
+      // change_to_equation contains cliques of the clique table, where at
+      // least one literal must be true. Since the clique may only be a part of
+      // its corresponding row (e.g., a clique extracted from a knapsack row),
+      // the row can not simply be changed to an equation. Instead, at least
+      // one literal l of the clique is true and hence the activity of the row
+      // is at least minact + min_l delta(l), where delta(l) is the increase of
+      // the minimal activity if l is true. Analogously, the activity is at
+      // most maxact - min_l delta'(l).
+      // Additionally, the clique is upgraded to an equation in the clique
+      // table. This is the only place modifying the clique table during
+      // presolving and it is executed sequentially, hence it is safe to cast
+      // the constness away.
+      Vec<std::pair<int, int>> change_to_equation_rows;
+      change_to_equation_rows.reserve( change_to_equation_comb.size() );
+      for( const int clique : change_to_equation_comb )
       {
-         assert( change_to_equation_comb[i] >= 0 && change_to_equation_comb[i] < nrows );
-         auto cliquevec = consMatrix.getRowCoefficients( change_to_equation_comb[i] );
-         auto cliquelen = cliquevec.getLength();
-         auto vals = cliquevec.getValues();
-         auto maxcoeff = vals[0];
-         auto mincoeff = vals[0];
-         for( int j = 1; j < cliquelen; ++j )
+         assert( clique >= 0 && clique < ncliques );
+         // removed columns changed their meaning, hence the clique is outdated
+         if( cliqueLits[clique].size() != cliqueTable.getClique( clique ).size() )
+            continue;
+         const_cast<CliqueTable&>( cliqueTable ).setCliqueEqual( clique );
+         const int row = cliqueTable.get_corresponding_row( clique );
+         if( row < 0 || row >= nrows || consMatrix.isRowRedundant( row ) )
+            continue;
+         change_to_equation_rows.emplace_back( row, clique );
+      }
+      boost::sort::pdqsort( change_to_equation_rows.begin(), change_to_equation_rows.end() );
+      change_to_equation_rows.erase(
+          std::unique( change_to_equation_rows.begin(), change_to_equation_rows.end() ),
+          change_to_equation_rows.end() );
+
+      Vec<REAL> rowcoefs;
+      if( !change_to_equation_rows.empty() )
+         rowcoefs.resize( ncols, 0 );
+      for( std::size_t first = 0; first < change_to_equation_rows.size(); )
+      {
+         const int row = change_to_equation_rows[first].first;
+         assert( row >= 0 && row < nrows );
+         auto rowvec = consMatrix.getRowCoefficients( row );
+         const int rowlen = rowvec.getLength();
+         const int* rowinds = rowvec.getIndices();
+         const REAL* rowvals = rowvec.getValues();
+         for( int j = 0; j < rowlen; ++j )
+            rowcoefs[rowinds[j]] = rowvals[j];
+
+         const RowActivity<REAL>& activity = activities[row];
+         const bool minactfinite = activity.ninfmin == 0;
+         const bool maxactfinite = activity.ninfmax == 0;
+         bool lhsfound = false;
+         bool rhsfound = false;
+         REAL newlhs = 0;
+         REAL newrhs = 0;
+
+         std::size_t last = first;
+         for( ; last < change_to_equation_rows.size() &&
+                change_to_equation_rows[last].first == row;
+              ++last )
          {
-            if( num.isGT(vals[j], maxcoeff) )
-               maxcoeff = vals[j];
-            else if( num.isLT(vals[j], mincoeff) )
-               mincoeff = vals[j];
+            const int clique = change_to_equation_rows[last].second;
+            // smallest increase of the min activity and smallest decrease of
+            // the max activity if one of the literals is true
+            REAL minincrease = 0;
+            REAL mindecrease = 0;
+            bool firstlit = true;
+            for( const int lit : cliqueLits[clique] )
+            {
+               const auto var = varFromLit( lit, ncols );
+               const REAL coef = rowcoefs[var.first];
+               // the activity of the binary variable is coef if the literal is
+               // true and in [min(0, coef), max(0, coef)]
+               const REAL litval = var.second ? coef : REAL{ 0 };
+               const REAL increase = litval - num.min( coef, REAL{ 0 } );
+               const REAL decrease = num.max( coef, REAL{ 0 } ) - litval;
+               if( firstlit || increase < minincrease )
+                  minincrease = increase;
+               if( firstlit || decrease < mindecrease )
+                  mindecrease = decrease;
+               firstlit = false;
+            }
+            assert( !firstlit );
+
+            if( minactfinite && num.isGT( minincrease, 0 ) )
+            {
+               const REAL lhscand = activity.min + minincrease;
+               if( !lhsfound || lhscand > newlhs )
+                  newlhs = lhscand;
+               lhsfound = true;
+            }
+            if( maxactfinite && num.isGT( mindecrease, 0 ) )
+            {
+               const REAL rhscand = activity.max - mindecrease;
+               if( !rhsfound || rhscand < newrhs )
+                  newrhs = rhscand;
+               rhsfound = true;
+            }
          }
-         if( problem.is_rhs_clique( consMatrix, change_to_equation_comb[i], num )
-         && num.isLT(consMatrix.getLeftHandSides()[change_to_equation_comb[i]], mincoeff) )
+
+         for( int j = 0; j < rowlen; ++j )
+            rowcoefs[rowinds[j]] = 0;
+         first = last;
+
+         const bool lhsinf = rowFlags[row].test( RowFlag::kLhsInf );
+         const bool rhsinf = rowFlags[row].test( RowFlag::kRhsInf );
+         if( lhsfound && ( lhsinf || num.isGT( newlhs, lhs[row] ) ) &&
+             ( rhsinf || num.isLE( newlhs, rhs[row] ) ) )
          {
-            assert( mincoeff != consMatrix.getLeftHandSides()[change_to_equation_comb[i]]);
-            reductions.changeRowLHS( change_to_equation_comb[i],  mincoeff );
+            reductions.changeRowLHS( row, newlhs );
+            ++ncliquesidechgs;
          }
-         else if( num.isGT(consMatrix.getRightHandSides()[change_to_equation_comb[i]], maxcoeff) )
+         if( rhsfound && ( rhsinf || num.isLT( newrhs, rhs[row] ) ) &&
+             ( lhsinf || num.isGE( newrhs, lhs[row] ) ) )
          {
-            assert( maxcoeff != consMatrix.getRightHandSides()[change_to_equation_comb[i]]);
-            reductions.changeRowRHS( change_to_equation_comb[i],  maxcoeff );
+            reductions.changeRowRHS( row, newrhs );
+            ++ncliquesidechgs;
          }
       }
-#else
-      pdqsort( change_to_equation.begin(), change_to_equation.end() );
-      for( int i = 0; i < static_cast<int>(change_to_equation.size()); ++i )
-      {
-         assert( change_to_equation[i] >= 0 && change_to_equation[i] < nrows );
-         auto cliquevec = consMatrix.getRowCoefficients( change_to_equation[i] );
-         auto cliquelen = cliquevec.getLength();
-         auto vals = cliquevec.getValues();
-         auto maxcoeff = vals[0];
-         auto mincoeff = vals[0];
-         for( int j = 1; j < cliquelen; ++j )
-         {
-            if( num.isGT(vals[j], maxcoeff) )
-               maxcoeff = vals[j];
-            else if( num.isLT(vals[j], mincoeff) )
-               mincoeff = vals[j];
-         }
-         if( problem.is_rhs_clique( consMatrix, change_to_equation[i], num )
-         && num.isLT(consMatrix.getLeftHandSides()[change_to_equation[i]], mincoeff) )
-         {
-            assert( mincoeff != consMatrix.getLeftHandSides()[change_to_equation[i]]);
-            reductions.changeRowLHS( change_to_equation[i],  mincoeff );
-         }
-         else if( num.isGT(consMatrix.getRightHandSides()[change_to_equation[i]], maxcoeff) )
-         {
-            assert( maxcoeff != consMatrix.getRightHandSides()[change_to_equation[i]]);
-            reductions.changeRowRHS( change_to_equation[i],  maxcoeff );
-         }
-   }
-#endif
 
 
 #ifdef PAPILO_TBB
@@ -791,42 +966,14 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
-      std::cout<<"\n\nClique Probing on ";
-      std::cout<<std::min(static_cast<int>(probingCliques.size()), batchend);
-      std::cout<<" Cliques with ";
-      std::cout<< totalnumpropagations;
-      std::cout<<" propagations on ";
-      std::cout<<nprobedvars<<" duplicate variables and " << probedvars.size() << " individual variables led to ";
-      std::cout<<ncliquefixings;
-      std::cout<<" fixings, ";
-#ifdef PAPILO_TBB
-      std::cout<<static_cast<int>(change_to_equation_comb.size());
-#else
-      std::cout<<static_cast<int>(change_to_equation.size());
-#endif
-      std::cout<<" changed lhs/rhs, ";
-      std::cout<<static_cast<int>(cliqueBoundChanges.size());
-      std::cout<<" ";
-      std::cout<<ncliqueboundchgs;
-      std::cout<<" Bound Changes and ";
-      std::cout<<static_cast<int>(cliquesubstitutions.size());
-      std::cout<<" ";
-      std::cout<<ncliquesubstitutions;
-      std::cout<<" Substitutions in \n";
-      std::cout<<cliqueprobingtime;
-      std::cout<<" seconds.";
-      std::cout<<"\n\n\nPerformance Ratio: ";
-      std::cout<< static_cast<float>(ncliquefixings + ncliqueboundchgs + ncliquesubstitutions)
-         / static_cast<float>(totalnumpropagations);
-      std::cout<<"\n\n\n";
-      if( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions == 0 || earlycliqueabort )
+      if( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions + ncliquesidechgs == 0 || earlycliqueabort )
             unsuccessfulcliqueprobing += 1;
       else
             unsuccessfulcliqueprobing = 0;
 
       if( !cliqueBoundChanges.empty() )
       {
-         pdqsort( cliqueBoundChanges.begin(), cliqueBoundChanges.end(),
+         boost::sort::pdqsort( cliqueBoundChanges.begin(), cliqueBoundChanges.end(),
             []( const CliqueProbingBoundChg<REAL>& a, const CliqueProbingBoundChg<REAL>& b )
             {
                return std::make_pair( a.col, a.bound ) > std::make_pair( b.col, b.bound );
@@ -865,7 +1012,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
       if( !cliquesubstitutions.empty() )
       {
-         pdqsort( cliquesubstitutions.begin(), cliquesubstitutions.end(),
+         boost::sort::pdqsort( cliquesubstitutions.begin(), cliquesubstitutions.end(),
                   []( const CliqueProbingSubstitution<REAL>& a,
                      const CliqueProbingSubstitution<REAL>& b )
                   {
@@ -881,16 +1028,18 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
                continue;
 
             lastsubstcol = subst.col1;
-            if(false)
-               reductions.replaceCol( subst.col1, subst.col2, subst.col2scale,
+            reductions.replaceCol( subst.col1, subst.col2, subst.col2scale,
                                     subst.col2const );
          }
 
          result = PresolveStatus::kReduced;
       }
+
+      if( ncliquesidechgs > 0 )
+         result = PresolveStatus::kReduced;
    }
 
-   pdqsort( probing_cands.begin(), probing_cands.end(),
+   boost::sort::pdqsort( probing_cands.begin(), probing_cands.end(),
             [this, &probing_scores, &colsize, &colperm]( int col1, int col2 )
             {
                std::pair<double, double> s1;
@@ -923,7 +1072,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          probing_cands.clear();
          return result;
       }
-      
+
       auto cutoff = std::partition_point(
          probing_cands.begin(),
          probing_cands.end(),
@@ -1040,7 +1189,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
                    assert( !probingView.isInfeasible() );
                    probingView.setProbingColumn( col, true );
-                   probingView.propagateDomains();
+                   probingView.propagateDomains(propagate_cliques);
                    probingView.storeImplications();
                    probingView.reset();
 
@@ -1049,7 +1198,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
                    assert( !probingView.isInfeasible() );
                    probingView.setProbingColumn( col, false );
-                   probingView.propagateDomains();
+                   probingView.propagateDomains(propagate_cliques);
 
                    bool globalInfeasible = probingView.analyzeImplications();
                    probingView.reset();
@@ -1076,14 +1225,11 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       assert(current_badge_end >= 0);
       assert(current_badge_start >= 0 );
       assert(current_badge_start <= current_badge_end );
-      auto probingstarttime = timer.getTime();
       propagate_variables( current_badge_start, current_badge_end);
-      auto probingtime = timer.getTime() - probingstarttime;
 
       if( PresolveMethod<REAL>::is_time_exceeded(
               timer, problemUpdate.getPresolveOptions().tlim ) )
       {
-         std::cout<<"\nTime limit of probing exceeded!";
          return PresolveStatus::kUnchanged;
       }
 
@@ -1181,22 +1327,6 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
           } );
 #endif
       nsubstitutions += substitutions.size();
-
-      std::cout<<"\nNormal probing on ";
-      std::cout<<badge_size;
-      std::cout<<" variables found ";
-      std::cout<< nfixings;
-      std::cout<<" fixings, ";
-      std::cout<< nsubstitutions;
-      std::cout<<" Substitutions and ";
-      std::cout<< nboundchgs;
-      std::cout<<" Boundchanges in ";
-      std::cout<< probingtime;
-      std::cout<<" seconds.\n";
-      std::cout<<"\n\n\nPerfomance ratio: ";
-      std::cout<< static_cast<float>(nsubstitutions + nboundchgs + nfixings) / static_cast<float>( 2 * ( current_badge_end - current_badge_start ) );
-      std::cout<<"\n\n";
-
       current_badge_start = current_badge_end;
 
       if( nfixings == 0 && nboundchgs == 0 && nsubstitutions == 0 )
@@ -1235,7 +1365,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
    if( !boundChanges.empty() )
    {
-      pdqsort( boundChanges.begin(), boundChanges.end(),
+      boost::sort::pdqsort( boundChanges.begin(), boundChanges.end(),
             []( const ProbingBoundChg<REAL>& a, const ProbingBoundChg<REAL>& b )
             {
                return std::make_pair( a.col, a.bound ) > std::make_pair( b.col, b.bound );
@@ -1274,7 +1404,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
    if( !substitutions.empty() )
    {
-      pdqsort( substitutions.begin(), substitutions.end(),
+      boost::sort::pdqsort( substitutions.begin(), substitutions.end(),
                []( const ProbingSubstitution<REAL>& a,
                    const ProbingSubstitution<REAL>& b )
                {
@@ -1300,7 +1430,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
 
    if( unsuccessfulcliqueprobing <= numcliquefails )
    {
-      assert( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions == 0
+      assert( ncliquefixings + ncliqueboundchgs + ncliquesubstitutions + ncliquesidechgs == 0
          || result == PresolveStatus::kInfeasible || result == PresolveStatus::kReduced);
    }
 
@@ -1324,6 +1454,14 @@ Probing<REAL>::set_max_badge_size( int val )
 {
    max_badge_size = val;
 }
+
+template <typename REAL>
+void
+Probing<REAL>::set_propagate_cliques( bool val )
+{
+   propagate_cliques = val;
+}
+
 
 } // namespace papilo
 

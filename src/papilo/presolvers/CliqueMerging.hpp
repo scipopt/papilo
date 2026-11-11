@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -30,8 +30,8 @@
 #include "papilo/core/PresolveOptions.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemUpdate.hpp"
-#include "papilo/external/pdqsort/pdqsort.h"
 #include <algorithm>
+#include <boost/sort/pdqsort/pdqsort.hpp>
 #include <unordered_map>
 #include <set>
 #include <vector>
@@ -112,6 +112,10 @@ class CliqueMerging : public PresolveMethod<REAL>
    bool
    isCovered( const ConstraintMatrix<REAL>& matrix, int row,
               const std::set<int>& newClique );
+
+   bool
+   is_clique( const Problem<REAL>& problem, int row, const Num<REAL>& num );
+
 };
 
 #ifdef PAPILO_USE_EXTERN_TEMPLATES
@@ -240,8 +244,7 @@ CliqueMerging<REAL>::execute( const Problem<REAL>& problem,
       const auto cliqueRow = matrix.getRowCoefficients( row );
       const auto cliqueIndices = cliqueRow.getIndices();
 
-      bool cliqueCheck =
-          problem.is_clique( matrix, row, num );
+      bool cliqueCheck = is_clique( problem, row, num );
       if( !matrix.isRowRedundant( row ) &&
           cliqueCheck && cliqueRow.getLength() < maxcliquesize )
       {
@@ -393,7 +396,7 @@ CliqueMerging<REAL>::execute( const Problem<REAL>& problem,
       result.insert(result.end(), b.begin(), b.end() );
       return result;
    } );
-   pdqsort(reductionResultsComb.begin(), reductionResultsComb.end());
+   boost::sort::pdqsort(reductionResultsComb.begin(), reductionResultsComb.end());
    for( int reductionindex = 0; reductionindex < reductionResultsComb.end() - reductionResultsComb.begin(); ++reductionindex )
    {
       result = PresolveStatus::kReduced;
@@ -441,6 +444,67 @@ CliqueMerging<REAL>::execute( const Problem<REAL>& problem,
    
    return result;
 }
+
+template<typename REAL>
+bool
+CliqueMerging<REAL>::is_clique(const Problem<REAL> &problem, int row, const Num<REAL> &num) {
+   auto matrix = problem.getConstraintMatrix();
+   auto variable_domains = problem.getVariableDomains();
+   const RowFlags rowFlag = matrix.getRowFlags()[row];
+   bool rhsClique = true;
+   bool lhsClique = true;
+   bool SOS1 = false;
+   bool equation = false;
+   if (rowFlag.test(RowFlag::kRhsInf))
+      rhsClique = false;
+   if (rowFlag.test(RowFlag::kLhsInf))
+      lhsClique = false;
+   if (!lhsClique && !rhsClique)
+      return false;
+   auto rowvec = matrix.getRowCoefficients(row);
+   if (rowvec.getLength() <= 1 || rowFlag.test(RowFlag::kRedundant))
+      return false;
+   REAL minvalue = std::numeric_limits<REAL>::infinity();
+   REAL maxvalue = -std::numeric_limits<REAL>::infinity();
+   for (int j = 0; j < rowvec.getLength(); ++j) {
+      int col = rowvec.getIndices()[j];
+      if (!variable_domains.flags[col].test(ColFlag::kIntegral))
+         return false;
+      REAL coeff = rowvec.getValues()[j];
+      REAL lb = variable_domains.lower_bounds[col];
+      REAL ub = variable_domains.upper_bounds[col];
+      if (!num.isEq(ub, 1))
+         SOS1 = true;
+      if (rhsClique && ((num.isEq(0, lb) && num.isLT(0, coeff)) ||
+                        (num.isEq(0, ub) && num.isGT(0, coeff)))) {
+         lhsClique = false;
+         if (!(num.isGT(minvalue + abs(coeff),
+                        matrix.getRightHandSides()[row]) &&
+               num.isLE(abs(coeff), matrix.getRightHandSides()[row])))
+            rhsClique = false;
+         else if (num.isLT(abs(coeff), minvalue))
+            minvalue = abs(coeff);
+      } else if (lhsClique &&
+                 ((num.isEq(0, ub) && num.isLT(0, coeff)) ||
+                  (num.isEq(0, lb) && num.isGT(0, coeff)))) {
+         rhsClique = false;
+         if (!(num.isLT(maxvalue - abs(coeff),
+                        matrix.getLeftHandSides()[row]) &&
+               num.isGE(-abs(coeff), matrix.getLeftHandSides()[row])))
+            lhsClique = false;
+         else if (num.isGT(-abs(coeff), maxvalue))
+            maxvalue = -abs(coeff);
+      } else
+         return false;
+      if ((!lhsClique && !rhsClique) || SOS1)
+         return false;
+   }
+   if ((rhsClique && num.isGT(matrix.getLeftHandSides()[row], 0.0)) || (lhsClique && num.isLT(
+                                                                           matrix.getRightHandSides()[row], 0.0)))
+      equation = true;
+   return !equation && !SOS1;
+}
+
 
 } // namespace papilo
 

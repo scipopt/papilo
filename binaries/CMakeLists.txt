@@ -66,7 +66,7 @@ endif()
 set(CMAKE_CXX_STANDARD 14)
 if(ROUNDINGSAT_DIR)
    message(STATUS "Found ROUNDINGSAT: ${ROUNDINGSAT_DIR}")
-   set(CMAKE_CXX_STANDARD 17)
+   set(CMAKE_CXX_STANDARD 20)
 else()
    message(STATUS "Finding ROUNDINGSAT - not found")
    set(PAPILO_HAVE_ROUNDINGSAT 0)
@@ -84,7 +84,7 @@ if(TARGET clusol)
 endif()
 
 # Search again since we cannot rely on papilo/CMakeLists.txt having searched for Boost already.
-find_package(Boost ${BOOST_MIN_VERSION} OPTIONAL_COMPONENTS iostreams program_options serialization)
+find_package(Boost ${BOOST_MIN_VERSION} REQUIRED OPTIONAL_COMPONENTS iostreams program_options serialization)
 
 include_directories(${SCIP_INCLUDE_DIRS} ${SOPLEX_INCLUDE_DIRS} ${CMAKE_CURRENT_BINARY_DIR})
 
@@ -114,15 +114,22 @@ if(Boost_IOSTREAMS_FOUND AND Boost_SERIALIZATION_FOUND AND Boost_PROGRAM_OPTIONS
          roundingsat_source_files
          ${ROUNDINGSAT_DIR}/src/Constr.cpp
          ${ROUNDINGSAT_DIR}/src/ConstrExp.cpp
+         ${ROUNDINGSAT_DIR}/src/ConstrExpPool.cpp
          ${ROUNDINGSAT_DIR}/src/ConstrSimple.cpp
+         ${ROUNDINGSAT_DIR}/src/Env.cpp
+         ${ROUNDINGSAT_DIR}/src/Logger.cpp
          ${ROUNDINGSAT_DIR}/src/LpSolver.cpp
+         ${ROUNDINGSAT_DIR}/src/ProofBuffer.cpp
          ${ROUNDINGSAT_DIR}/src/Solver.cpp
+         ${ROUNDINGSAT_DIR}/src/SolverStructs.cpp
+         ${ROUNDINGSAT_DIR}/src/Stats.cpp
+         ${ROUNDINGSAT_DIR}/src/objrewrite.cpp
+         ${ROUNDINGSAT_DIR}/src/optimize.cpp
          ${ROUNDINGSAT_DIR}/src/parsing.cpp
          ${ROUNDINGSAT_DIR}/src/quit.cpp
          ${ROUNDINGSAT_DIR}/src/run.cpp
-         ${ROUNDINGSAT_DIR}/src/SolverStructs.cpp
          ${ROUNDINGSAT_DIR}/src/used_licenses/gpl_3_0.cpp
-         ${ROUNDINGSAT_DIR}/src/used_licenses/zib_academic.cpp
+         ${ROUNDINGSAT_DIR}/src/used_licenses/apache_2.cpp
          ${ROUNDINGSAT_DIR}/src/used_licenses/roundingsat.cpp
          ${ROUNDINGSAT_DIR}/src/used_licenses/MIT.cpp
          ${ROUNDINGSAT_DIR}/src/used_licenses/licenses.cpp
@@ -175,6 +182,9 @@ if(Boost_IOSTREAMS_FOUND AND Boost_SERIALIZATION_FOUND AND Boost_PROGRAM_OPTIONS
    endif()
    target_compile_definitions(papilo-executable PRIVATE PAPILO_USE_EXTERN_TEMPLATES PAPILO_MPS_WRITER)
    install(TARGETS papilo-executable ARCHIVE DESTINATION ${CMAKE_INSTALL_BINDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+   if(MSVC)
+       install(FILES $<TARGET_PDB_FILE:papilo-executable> DESTINATION ${CMAKE_INSTALL_BINDIR} OPTIONAL)
+   endif()
 
 #   add_executable(convMPS EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/../src/convMPS.cpp)
 #   set_target_properties(convMPS PROPERTIES OUTPUT_NAME convMPS RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

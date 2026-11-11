@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -237,11 +237,12 @@ SingletonStuffing<REAL>::execute( const Problem<REAL>& problem,
       if( rflags[row].test( RowFlag::kEquation ) )
       {
          assert( !rflags[row].test( RowFlag::kLhsInf, RowFlag::kRhsInf ) );
+         assert( num.isEq( constMatrix.getLeftHandSides()[row], constMatrix.getRightHandSides()[row] ) );
 
          // Found singleton column within an equation:
          // Check if it is implied free on one bound. In that case the
          // variable is substituted and the constraint stays as an inequality
-         // constraint. Otherwise it is equaivalent to implied free variable
+         // constraint. Otherwise, it is equivalent to implied free variable
          // substitution.
 
          if( rowsize[row] <= 1 )
@@ -267,6 +268,9 @@ SingletonStuffing<REAL>::execute( const Problem<REAL>& problem,
 
          if( cflags[col].test( ColFlag::kIntegral ) )
          {
+            if( !num.isFeasIntegral( constMatrix.getRightHandSides()[row] / val ) )
+               continue;
+
             bool unsuitableForSubstitution = false;
 
             auto rowvec = constMatrix.getRowCoefficients( row );
@@ -638,7 +642,7 @@ SingletonStuffing<REAL>::execute( const Problem<REAL>& problem,
          continue;
       }
 
-      pdqsort( penaltyvars.begin(), penaltyvars.end(),
+      boost::sort::pdqsort( penaltyvars.begin(), penaltyvars.end(),
                [&]( const std::pair<int, REAL>& c1,
                     const std::pair<int, REAL>& c2 ) {
                   return ( obj[c1.first] / c1.second ) >

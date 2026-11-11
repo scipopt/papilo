@@ -3,7 +3,7 @@
 /*               This file is part of the program and library                */
 /*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
 /*                                                                           */
-/* Copyright (C) 2020-2025 Zuse Institute Berlin (ZIB)                       */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
 /*                                                                           */
 /* Licensed under the Apache License, Version 2.0 (the "License");           */
 /* you may not use this file except in compliance with the License.          */
@@ -25,10 +25,10 @@
 #ifndef _PAPILO_CORE_SPARSE_STORAGE_HPP_
 #define _PAPILO_CORE_SPARSE_STORAGE_HPP_
 
-#include "papilo/external/pdqsort/pdqsort.h"
 #include "papilo/misc/MultiPrecision.hpp"
 #include "papilo/misc/Vec.hpp"
 #include <algorithm>
+#include <boost/sort/pdqsort/pdqsort.hpp>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -265,11 +265,12 @@ class SparseStorage
               MergeVals&& mergeVals, CoeffChanged&& coeffChanged,
               Vec<REAL>& valbuffer, Vec<int>& indbuffer )
    {
-      auto rowmaxlen =
-          rowranges[row].end - rowranges[row].start + ( itend - it );
       assert( valbuffer.empty() );
       assert( indbuffer.empty() );
+      assert( rowranges[row].end <= rowranges[row + 1].start );
 
+      const auto rowmaxlen = std::min( itend - it + rowranges[row].end,
+            rowranges[row + 1].start ) - rowranges[row].start;
       valbuffer.reserve( rowmaxlen );
       indbuffer.reserve( rowmaxlen );
 
@@ -336,7 +337,7 @@ class SparseStorage
 
       int newsize = static_cast<int>( indbuffer.size() );
 
-      assert( newsize <= rowranges[row + 1].start - rowranges[row].start );
+      assert( newsize <= rowmaxlen );
 
       nnz = nnz - rowranges[row].end + rowranges[row].start + newsize;
 
@@ -430,7 +431,7 @@ SparseStorage<REAL>::SparseStorage( Vec<Triplet<REAL>> entries, int nRows_in,
    assert( !sorted || std::is_sorted( entries.begin(), entries.end() ) );
 
    if( !sorted )
-      pdqsort( entries.begin(), entries.end() );
+      boost::sort::pdqsort( entries.begin(), entries.end() );
 
    nnz = entries.size();
    nAlloc = computeNAlloc();

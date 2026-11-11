@@ -31,7 +31,6 @@
 #include "papilo/misc/MultiPrecision.hpp"
 #include "papilo/misc/Vec.hpp"
 #include <memory>
-#include <list>
 #include <tuple>
 
 namespace papilo
@@ -93,10 +92,9 @@ class CliqueProbingView
 
 #ifdef PAPILO_TBB
    void
-   parallelProbe( const tbb::blocked_range<int>& r, bool& initbounds, std::list<std::pair<int, REAL>>& changed_clique_lbs_inds_vals_thread_local, 
-      std::list<std::pair<int,REAL>>& changed_clique_ubs_inds_vals_thread_local, Vec<std::pair<int,int>>& lb_implications_thread_local,
-      Vec<std::pair<int,int>>& ub_implications_thread_local, Vec<int>& fix_to_zero_thread_local, bool& cliqueEquation, const Vec<int>& indices,
-      const int& clique, const Vec<int>& binary_indices, const int& len )
+   parallelProbe( const tbb::blocked_range<int>& r, bool& initbounds, Vec<std::pair<int,REAL>>& changed_clique_lbs_inds_vals_thread_local, 
+      Vec<std::pair<int,REAL>>& changed_clique_ubs_inds_vals_thread_local, Vec<std::tuple<int,int,REAL,int,REAL>>& sub_candidates_thread_local, bool& subs_initialized,
+      Vec<int>& fix_to_zero_thread_local, bool& cliqueEquation, const Vec<int>& indices, const int& clique, const Vec<int>& binary_indices, const int& len )
    {
       assert( !indices.empty() );
       assert( r.begin() >= -static_cast<int>(!cliqueEquation) );
@@ -107,8 +105,6 @@ class CliqueProbingView
       binary_inds = binary_indices;
       assert( !cliqueind.empty() );
       assert( cliquelen == static_cast<int>(cliqueind.size()) );
-      assert( ub_implications_thread_local.size() == binary_inds.size() );
-      assert( lb_implications_thread_local.size() == binary_inds.size() );
       for( int i = r.begin(); i < r.end(); ++i )
       {
          if( i == -1 )
@@ -119,6 +115,97 @@ class CliqueProbingView
             propagateDomains();
             if( isInfeasible() )
                cliqueEquation = true;
+            else if( initbounds )
+            {
+               {
+                  std::size_t keep = 0;
+                  for( std::size_t k = 0; k < changed_clique_lbs_inds_vals_thread_local.size(); ++k )
+                  {
+                     auto& entry = changed_clique_lbs_inds_vals_thread_local[k];
+                     if( num.isLT( probing_lower_bounds[entry.first], entry.second ) )
+                        entry.second = probing_lower_bounds[entry.first];
+                     if( !num.isLE( probing_lower_bounds[entry.first], problem.getLowerBounds()[entry.first] ) )
+                     {
+                        if( keep != k )
+                           changed_clique_lbs_inds_vals_thread_local[keep] = std::move( entry );
+                        ++keep;
+                     }
+                  }
+                  changed_clique_lbs_inds_vals_thread_local.erase( changed_clique_lbs_inds_vals_thread_local.begin() + keep, changed_clique_lbs_inds_vals_thread_local.end() );
+               }
+               {
+                  std::size_t keep = 0;
+                  for( std::size_t k = 0; k < changed_clique_ubs_inds_vals_thread_local.size(); ++k )
+                  {
+                     auto& entry = changed_clique_ubs_inds_vals_thread_local[k];
+                     if( num.isGT( probing_upper_bounds[entry.first], entry.second ) )
+                        entry.second = probing_upper_bounds[entry.first];
+                     if( !num.isGE( probing_upper_bounds[entry.first], problem.getUpperBounds()[entry.first] ) )
+                     {
+                        if( keep != k )
+                           changed_clique_ubs_inds_vals_thread_local[keep] = std::move( entry );
+                        ++keep;
+                     }
+                  }
+                  changed_clique_ubs_inds_vals_thread_local.erase( changed_clique_ubs_inds_vals_thread_local.begin() + keep, changed_clique_ubs_inds_vals_thread_local.end() );
+               }
+               if( !subs_initialized )
+               {
+                  for( int var = 0; var != static_cast<int>(probing_lower_bounds.size()); ++var )
+                     if( num.isEq( probing_upper_bounds[var], probing_lower_bounds[var] ) && problem.getLowerBounds()[var] != problem.getUpperBounds()[var]
+                        && !probing_domain_flags[var].test( ColFlag::kUbInf ) )
+                        sub_candidates_thread_local.emplace_back( var, -1, probing_upper_bounds[var], -1, REAL( 0 ) );
+                  subs_initialized = true;
+               }
+               else
+               {
+                  int subsize = 0;
+                  for( int var = 0; var < static_cast<int>(sub_candidates_thread_local.size()); ++var )
+                  {
+                     /* We need to have a fixing */
+                     if( !num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )], probing_lower_bounds[std::get<0>( sub_candidates_thread_local[var] )] )
+                        || probing_domain_flags[std::get<0>( sub_candidates_thread_local[var] )].test( ColFlag::kUbInf ) )
+                        continue;
+                     /* There can only be two different fixing values */
+                     if( std::get<3>( sub_candidates_thread_local[var] ) != -1 && (!num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                     std::get<2>( sub_candidates_thread_local[var] )) && !num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                     std::get<4>( sub_candidates_thread_local[var] ) ) ) )
+                        continue;
+                     /* Only one of the fixings (that in first position) may be attained multiple times, the all zero fixing can't be the other one */
+                     if( std::get<1>( sub_candidates_thread_local[var] ) == -1 && num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                     std::get<4>( sub_candidates_thread_local[var] ) ) && std::get<3>( sub_candidates_thread_local[var] ) != -1 )
+                        continue;
+                     if( std::get<3>( sub_candidates_thread_local[var] ) == -1 && std::get<1>( sub_candidates_thread_local[var] ) == -1
+                        && !num.isEq(std::get<2>( sub_candidates_thread_local[var] ), probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )] ) )
+                        continue;
+                     /* If this is first occasion of the second fixing, insert it */
+                     if( std::get<3>( sub_candidates_thread_local[var] ) == -1 && std::get<1>( sub_candidates_thread_local[var] ) != -1
+                        && !num.isEq(std::get<2>( sub_candidates_thread_local[var] ), probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )] ) )
+                     {
+                        std::get<3>( sub_candidates_thread_local[var] ) = std::get<1>( sub_candidates_thread_local[var] );
+                        std::get<4>( sub_candidates_thread_local[var] ) = std::get<2>( sub_candidates_thread_local[var] );
+                        std::get<2>( sub_candidates_thread_local[var] ) = probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )];
+                        std::get<1>( sub_candidates_thread_local[var] ) = -1;
+                     }
+                     /* If this is the second occasion of the second fixing, switch it with the first */
+                     else if( num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                     std::get<4>( sub_candidates_thread_local[var] ) ) && std::get<3>( sub_candidates_thread_local[var] ) != -1 )
+                     {
+                        std::get<4>( sub_candidates_thread_local[var] ) = std::get<2>( sub_candidates_thread_local[var] );
+                        std::get<3>( sub_candidates_thread_local[var] ) = std::get<1>( sub_candidates_thread_local[var] );
+                        std::get<1>( sub_candidates_thread_local[var] ) = -1;
+                        std::get<2>( sub_candidates_thread_local[var] ) = probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )];
+                     }
+                     /* If this is the second occasion of the first fixing, mark it */
+                     else if( std::get<1>( sub_candidates_thread_local[var] ) != -1 )
+                        std::get<1>( sub_candidates_thread_local[var] ) = -1;
+                     if( subsize != var )
+                        sub_candidates_thread_local[subsize] = std::move( sub_candidates_thread_local[var] );
+                     ++subsize;
+                  }
+                  sub_candidates_thread_local.resize( subsize );
+               }
+            }
             else
             {
                cliqueEquation = false;
@@ -128,27 +215,12 @@ class CliqueProbingView
                      changed_clique_lbs_inds_vals_thread_local.emplace_back(var, probing_lower_bounds[var]);
                   if( num.isLT(probing_upper_bounds[var], problem.getUpperBounds()[var]) )
                      changed_clique_ubs_inds_vals_thread_local.emplace_back(var, probing_upper_bounds[var]);
+                  if( num.isEq( probing_upper_bounds[var], probing_lower_bounds[var] ) && problem.getLowerBounds()[var] != problem.getUpperBounds()[var]
+                     && !probing_domain_flags[var].test( ColFlag::kUbInf ))
+                     sub_candidates_thread_local.emplace_back( var, -1, probing_upper_bounds[var], -1, REAL( 0 ) );
                }
+               subs_initialized = true;
                initbounds = true;
-            }
-            for( unsigned int ind = 0; ind !=  binary_inds.size() ; ++ind )
-            {
-               assert( ind < binary_inds.size() );
-               assert( binary_inds[ind] < static_cast<int>(probing_lower_bounds.size()) );
-               if( num.isEq( 1.0, probing_lower_bounds[binary_inds[ind]] ) )
-               {
-                  assert( ind < lb_implications_thread_local.size() );
-                  lb_implications_thread_local[ind].first += 1;
-                  lb_implications_thread_local[ind].second = -1;
-               }
-               assert( ind < binary_inds.size());
-               assert( binary_inds[ind] < static_cast<int>(probing_upper_bounds.size()) );
-               if( num.isEq( 0.0, probing_upper_bounds[binary_inds[ind]] ) )
-               {
-                  assert( ind < ub_implications_thread_local.size() );
-                  ub_implications_thread_local[ind].first += 1;
-                  ub_implications_thread_local[ind].second = -1;
-               }
             }
             reset();
          }
@@ -163,25 +235,6 @@ class CliqueProbingView
                reset();
                continue;
             }
-            for( unsigned int ind = 0; ind !=  binary_inds.size() ; ++ind )
-            {
-               assert( ind < binary_inds.size() );
-               assert( binary_inds[ind] < static_cast<int>(probing_lower_bounds.size()) );
-               if( num.isEq( 1.0, probing_lower_bounds[binary_inds[ind]] ) )
-               {
-                  assert( ind < lb_implications_thread_local.size() );
-                  lb_implications_thread_local[ind].first += 1;
-                  lb_implications_thread_local[ind].second = probingCol;
-               }
-               assert( ind < binary_inds.size());
-               assert( binary_inds[ind] < static_cast<int>(probing_upper_bounds.size()) );
-               if( num.isEq( 0.0, probing_upper_bounds[binary_inds[ind]] ) )
-               {
-                  assert( ind < ub_implications_thread_local.size() );
-                  ub_implications_thread_local[ind].first += 1;
-                  ub_implications_thread_local[ind].second = probingCol;
-               }
-            }
             if( !initbounds )
             {
                for( unsigned int var = 0; var != probing_lower_bounds.size(); ++var )
@@ -190,35 +243,98 @@ class CliqueProbingView
                      changed_clique_lbs_inds_vals_thread_local.emplace_back(std::pair<int,REAL> {var, probing_lower_bounds[var] } );
                   if( num.isLT( probing_upper_bounds[var], problem.getUpperBounds()[var] ) )
                      changed_clique_ubs_inds_vals_thread_local.emplace_back(std::pair<int,REAL> {var, probing_upper_bounds[var] } );
+                  if( num.isEq( probing_upper_bounds[var], probing_lower_bounds[var] ) && problem.getLowerBounds()[var] != problem.getUpperBounds()[var]
+                     && !probing_domain_flags[var].test( ColFlag::kUbInf ) )
+                     sub_candidates_thread_local.emplace_back( var, i, probing_upper_bounds[var], -1, REAL( 0 ) );
                }
+               subs_initialized = true;
                initbounds = true;
                reset();
                continue;
             }
 
-            typename std::list<std::pair<int,REAL>>::iterator ind = changed_clique_lbs_inds_vals_thread_local.begin();
-            while( ind != changed_clique_lbs_inds_vals_thread_local.end() )
             {
-               if( num.isLT( probing_lower_bounds[(*ind).first], (*ind).second ) )
-                  (*ind).second = probing_lower_bounds[(*ind).first];
-               if( num.isLE(probing_lower_bounds[(*ind).first], problem.getLowerBounds()[(*ind).first] ) )
-                  ind = changed_clique_lbs_inds_vals_thread_local.erase(ind);
-               else
-                  std::advance(ind, 1);
+               std::size_t keep = 0;
+               for( std::size_t k = 0; k < changed_clique_lbs_inds_vals_thread_local.size(); ++k )
+               {
+                  auto& entry = changed_clique_lbs_inds_vals_thread_local[k];
+                  if( num.isLT( probing_lower_bounds[entry.first], entry.second ) )
+                     entry.second = probing_lower_bounds[entry.first];
+                  if( !num.isLE( probing_lower_bounds[entry.first], problem.getLowerBounds()[entry.first] ) )
+                  {
+                     if( keep != k )
+                        changed_clique_lbs_inds_vals_thread_local[keep] = std::move( entry );
+                     ++keep;
+                  }
+               }
+               changed_clique_lbs_inds_vals_thread_local.erase( changed_clique_lbs_inds_vals_thread_local.begin() + keep, changed_clique_lbs_inds_vals_thread_local.end() );
             }
-            ind = changed_clique_ubs_inds_vals_thread_local.begin();
-            while( ind != changed_clique_ubs_inds_vals_thread_local.end() )
             {
-               if( num.isGT( probing_upper_bounds[(*ind).first], (*ind).second ) )
+               std::size_t keep = 0;
+               for( std::size_t k = 0; k < changed_clique_ubs_inds_vals_thread_local.size(); ++k )
                {
-                  (*ind).second = probing_upper_bounds[(*ind).first];
+                  auto& entry = changed_clique_ubs_inds_vals_thread_local[k];
+                  if( num.isGT( probing_upper_bounds[entry.first], entry.second ) )
+                     entry.second = probing_upper_bounds[entry.first];
+                  if( !num.isGE( probing_upper_bounds[entry.first], problem.getUpperBounds()[entry.first] ) )
+                  {
+                     if( keep != k )
+                        changed_clique_ubs_inds_vals_thread_local[keep] = std::move( entry );
+                     ++keep;
+                  }
                }
-               if( num.isGE(probing_upper_bounds[(*ind).first], problem.getUpperBounds()[(*ind).first] ) )
+               changed_clique_ubs_inds_vals_thread_local.erase( changed_clique_ubs_inds_vals_thread_local.begin() + keep, changed_clique_ubs_inds_vals_thread_local.end() );
+            }
+            if( !subs_initialized )
+            {
+               for( int var = 0; var != static_cast<int>(probing_lower_bounds.size()); ++var )
+                  if( num.isEq( probing_upper_bounds[var], probing_lower_bounds[var] ) && problem.getLowerBounds()[var] != problem.getUpperBounds()[var]
+                     && !probing_domain_flags[var].test( ColFlag::kUbInf ) )
+                     sub_candidates_thread_local.emplace_back( var, i, probing_upper_bounds[var], -1, REAL( 0 ) );
+               subs_initialized = true;
+            }
+            else
+            {
+               int subsize = 0;
+               for( int var = 0; var < static_cast<int>(sub_candidates_thread_local.size()); ++var )
                {
-                  ind = changed_clique_ubs_inds_vals_thread_local.erase(ind);
+                  /* We need to have a fixing */
+                  if( !num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )], probing_lower_bounds[std::get<0>( sub_candidates_thread_local[var] )] )
+                     || probing_domain_flags[std::get<0>( sub_candidates_thread_local[var] )].test( ColFlag::kUbInf ) )
+                     continue;
+                  /* There can only be two different fixing values */
+                  if( std::get<3>( sub_candidates_thread_local[var] ) != -1 && (!num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                  std::get<2>( sub_candidates_thread_local[var] )) && !num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                  std::get<4>( sub_candidates_thread_local[var] ) ) ) )
+                     continue;
+                  /* Only one of the fixings (that in first position) may be attained multiple times, the all zero fixing can't be the other one */
+                  if( std::get<1>( sub_candidates_thread_local[var] ) == -1 && num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                  std::get<4>( sub_candidates_thread_local[var] ) ) && std::get<3>( sub_candidates_thread_local[var] ) != -1 )
+                     continue;
+                  /* If this is first occasion of the second fixing, insert it */
+                  if( std::get<3>( sub_candidates_thread_local[var] ) == -1
+                     && !num.isEq(std::get<2>( sub_candidates_thread_local[var] ), probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )] ) )
+                  {
+                     std::get<3>( sub_candidates_thread_local[var] ) = i;
+                     std::get<4>( sub_candidates_thread_local[var] ) = probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )];
+                  }
+                  /* If this is the second occasion of the second fixing, switch it with the first */
+                  else if( num.isEq( probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )],
+                  std::get<4>( sub_candidates_thread_local[var] ) ) && std::get<3>( sub_candidates_thread_local[var] ) != -1 )
+                  {
+                     std::get<4>( sub_candidates_thread_local[var] ) = std::get<2>( sub_candidates_thread_local[var] );
+                     std::get<3>( sub_candidates_thread_local[var] ) = std::get<1>( sub_candidates_thread_local[var] );
+                     std::get<1>( sub_candidates_thread_local[var] ) = -1;
+                     std::get<2>( sub_candidates_thread_local[var] ) = probing_upper_bounds[std::get<0>( sub_candidates_thread_local[var] )];
+                  }
+                  /* If this is the second occasion of the first fixing, mark it */
+                  else if( std::get<1>( sub_candidates_thread_local[var] ) != -1 )
+                     std::get<1>( sub_candidates_thread_local[var] ) = -1;
+                  if( subsize != var )
+                     sub_candidates_thread_local[subsize] = std::move( sub_candidates_thread_local[var] );
+                  ++subsize;
                }
-               else
-                  std::advance(ind, 1);
+               sub_candidates_thread_local.resize( subsize );
             }
             reset();
          }
@@ -228,7 +344,7 @@ class CliqueProbingView
 #endif
 
    std::tuple<bool,bool,int>
-   probeClique( const int clique, const int*& indices, const int len, const Vec<int>& binary_indices, 
+   probeClique( const int clique, const Vec<int>& indices, const int len, const Vec<int>& binary_indices, 
       bool equation, Array<std::atomic_int>& probing_scores, const Vec<int>& colsize, const Vec<int>& colperm,
       Vec<int>& nprobed, int cliquereductionfactor, int minabortedvariables )
    {
@@ -245,13 +361,6 @@ class CliqueProbingView
       cliquelen = len;
 
       assert(len == static_cast<int>(cliqueind.size()));
-      lb_implications.reserve( static_cast<int>(binary_inds.size()) );
-      ub_implications.reserve( static_cast<int>( binary_inds.size() ) );
-      for( unsigned int ind = 0; ind != binary_inds.size(); ++ind )
-      {
-         lb_implications.emplace_back( 0, -1 );
-         ub_implications.emplace_back( 0, -1 );
-      }
       assert(changed_clique_ubs_inds_vals.empty());
       assert(changed_clique_lbs_inds_vals.empty());
       equationBefore = equation;
@@ -259,25 +368,16 @@ class CliqueProbingView
 
       bool initbounds = false;
 #ifdef PAPILO_TBB
-      tbb::combinable<Vec<std::pair<int,int>>> lb_implications_thread;
-      tbb::combinable<Vec<std::pair<int,int>>> ub_implications_thread;
-      tbb::combinable<std::pair<std::list<std::pair<int,REAL>>,bool>> changed_clique_ubs_inds_vals_initbounds_thread;
-      tbb::combinable<std::pair<std::list<std::pair<int,REAL>>,bool>> changed_clique_lbs_inds_vals_initbounds_thread;
+      tbb::combinable<std::pair<Vec<std::tuple<int,int,REAL,int,REAL>>,bool>> sub_candidates_thread;
+      tbb::combinable<std::pair<Vec<std::pair<int,REAL>>,bool>> changed_clique_ubs_inds_vals_initbounds_thread;
+      tbb::combinable<std::pair<Vec<std::pair<int,REAL>>,bool>> changed_clique_lbs_inds_vals_initbounds_thread;
       tbb::combinable<int> amount_of_work;
       tbb::combinable<Vec<int>> fix_to_zero_thread;
       Vec<int> fix_to_zero_combined;
-      Vec<std::pair<int,int>> lb_implications_combined;
-      Vec<std::pair<int,int>> ub_implications_combined;
-      std::list<std::pair<int,REAL>> changed_clique_lbs_inds_vals_combined;
-      std::list<std::pair<int,REAL>> changed_clique_ubs_inds_vals_combined;
-      for( unsigned int ind = 0; ind != binary_inds.size(); ++ind )
-      {
-         lb_implications_combined.emplace_back( 0, -1 );
-         ub_implications_combined.emplace_back( 0, -1 );
-      }
-      
-      assert( ub_implications_combined.size() == binary_inds.size() );
-      assert( lb_implications_combined.size() == binary_inds.size() );
+      Vec<std::tuple<int,int,REAL,int,REAL>> sub_candidates_combined;
+      Vec<std::pair<int,REAL>> changed_clique_lbs_inds_vals_combined;
+      Vec<std::pair<int,REAL>> changed_clique_ubs_inds_vals_combined;
+
       assert( !cliqueind.empty() );
 
 
@@ -292,14 +392,6 @@ class CliqueProbingView
 
                assert( cliqueind.size() > 0 );
                Vec<int> localcliqueind = cliqueind;
-               if( ub_implications_thread.local().size() != binary_inds.size() 
-                || lb_implications_thread.local().size() != binary_inds.size()  )
-               {
-                  assert( lb_implications_thread.local().empty() );
-                  assert( ub_implications_thread.local().empty() );
-                  lb_implications_thread.local() = lb_implications_combined;
-                  ub_implications_thread.local() = ub_implications_combined;
-               }
                bool initbounds_thread_local = initbounds;
                if( !changed_clique_lbs_inds_vals_initbounds_thread.local().second )
                {
@@ -311,18 +403,12 @@ class CliqueProbingView
                CliqueProbingView local_clique_probing( problem, num );
                local_clique_probing.setMinContDomRed( mincontdomred );
 
-               assert( ub_implications_thread.local().size() == binary_inds.size() );
-               assert( lb_implications_thread.local().size() == binary_inds.size() );
-               
-               assert( ub_implications_combined.size() == binary_inds.size() );
-               assert( lb_implications_combined.size() == binary_inds.size() );
 
                assert( !localcliqueind.empty() );
 
                local_clique_probing.parallelProbe( r, initbounds_thread_local, changed_clique_lbs_inds_vals_initbounds_thread.local().first, 
-               changed_clique_ubs_inds_vals_initbounds_thread.local().first, lb_implications_thread.local(),
-                  ub_implications_thread.local(), fix_to_zero_thread.local(), cliqueEquation, localcliqueind,
-                  clique, binary_inds, cliquelen );
+               changed_clique_ubs_inds_vals_initbounds_thread.local().first, sub_candidates_thread.local().first, sub_candidates_thread.local().second,
+               fix_to_zero_thread.local(), cliqueEquation, localcliqueind, clique, binary_inds, cliquelen );
 
                assert( !localcliqueind.empty() );
                changed_clique_lbs_inds_vals_initbounds_thread.local().second = initbounds_thread_local;
@@ -342,7 +428,7 @@ class CliqueProbingView
          //TODO: my IDE tells me that this is variable is not used.
          bool initlowerbounds = initbounds;
 
-         changed_clique_lbs_inds_vals_initbounds_thread.combine_each([&]( std::pair<std::list<std::pair<int,REAL>>,bool> changed_clique_lbs_inds_vals_initbounds_local ) 
+         changed_clique_lbs_inds_vals_initbounds_thread.combine_each([&]( const std::pair<Vec<std::pair<int,REAL>>,bool>& changed_clique_lbs_inds_vals_initbounds_local ) 
          {
                      
             if( !initlowerbounds && changed_clique_lbs_inds_vals_initbounds_local.second )
@@ -352,38 +438,24 @@ class CliqueProbingView
             }
             else if( initlowerbounds && changed_clique_lbs_inds_vals_initbounds_local.second )
             {
-               typename std::list<std::pair<int,REAL>>::iterator ind_local = changed_clique_lbs_inds_vals_initbounds_local.first.begin();
-               typename std::list<std::pair<int,REAL>>::iterator ind_combined = changed_clique_lbs_inds_vals_combined.begin();
-               
-               while( ind_combined != changed_clique_lbs_inds_vals_combined.end() )
+               std::size_t keep = 0;
+               std::size_t il = 0;
+               for( std::size_t ic = 0; ic < changed_clique_lbs_inds_vals_combined.size(); ++ic )
                {
-                  if( ind_local == changed_clique_lbs_inds_vals_initbounds_local.first.end() )
-                  {
-                     while( ind_combined != changed_clique_lbs_inds_vals_combined.end() )
-                     {
-                        ind_combined = changed_clique_lbs_inds_vals_combined.erase(ind_combined);
-                     }
-                  }
-                  else if( (*ind_combined).first < (*ind_local).first )
-                  {
-                     ind_combined = changed_clique_lbs_inds_vals_combined.erase(ind_combined);
-                  }
-                  else if( (*ind_combined).first > (*ind_local).first )
-                  {
-                     std::advance(ind_local, 1);
-                  }
-                  else if( num.isGT((*ind_combined).second, (*ind_local).second) )
-                  {
-                     (*ind_combined).second = (*ind_local).second;
-                     ind_local = changed_clique_lbs_inds_vals_initbounds_local.first.erase(ind_local);
-                     std::advance(ind_combined, 1);
-                  }
-                  else
-                  {
-                     ind_local = changed_clique_lbs_inds_vals_initbounds_local.first.erase(ind_local);
-                     std::advance(ind_combined, 1);
-                  }
+                  while( il < changed_clique_lbs_inds_vals_initbounds_local.first.size() && changed_clique_lbs_inds_vals_initbounds_local.first[il].first < changed_clique_lbs_inds_vals_combined[ic].first )
+                     ++il;
+                  if( il == changed_clique_lbs_inds_vals_initbounds_local.first.size() )
+                     break;
+                  if( changed_clique_lbs_inds_vals_initbounds_local.first[il].first != changed_clique_lbs_inds_vals_combined[ic].first )
+                     continue;
+                  if( num.isGT( changed_clique_lbs_inds_vals_combined[ic].second, changed_clique_lbs_inds_vals_initbounds_local.first[il].second ) )
+                     changed_clique_lbs_inds_vals_combined[ic].second = changed_clique_lbs_inds_vals_initbounds_local.first[il].second;
+                  if( keep != ic )
+                     changed_clique_lbs_inds_vals_combined[keep] = std::move( changed_clique_lbs_inds_vals_combined[ic] );
+                  ++keep;
+                  ++il;
                }
+               changed_clique_lbs_inds_vals_combined.erase( changed_clique_lbs_inds_vals_combined.begin() + keep, changed_clique_lbs_inds_vals_combined.end() );
             }
             
          });
@@ -391,7 +463,7 @@ class CliqueProbingView
 
          bool initupperbounds = initbounds;
 
-         changed_clique_ubs_inds_vals_initbounds_thread.combine_each([&]( std::pair<std::list<std::pair<int,REAL>>,bool> changed_clique_ubs_inds_vals_initbounds_local ) 
+         changed_clique_ubs_inds_vals_initbounds_thread.combine_each([&]( const std::pair<Vec<std::pair<int,REAL>>,bool>& changed_clique_ubs_inds_vals_initbounds_local ) 
          {
             
             if( !initupperbounds && changed_clique_ubs_inds_vals_initbounds_local.second )
@@ -401,40 +473,27 @@ class CliqueProbingView
             }
             else if( initupperbounds && changed_clique_ubs_inds_vals_initbounds_local.second )
             {
-               typename std::list<std::pair<int,REAL>>::iterator ind_local = changed_clique_ubs_inds_vals_initbounds_local.first.begin();
-               typename std::list<std::pair<int,REAL>>::iterator ind_combined = changed_clique_ubs_inds_vals_combined.begin();
-               
-               while( ind_combined != changed_clique_ubs_inds_vals_combined.end() )
+               std::size_t keep = 0;
+               std::size_t il = 0;
+               for( std::size_t ic = 0; ic < changed_clique_ubs_inds_vals_combined.size(); ++ic )
                {
-                  if( ind_local == changed_clique_ubs_inds_vals_initbounds_local.first.end() )
-                  {
-                     while( ind_combined != changed_clique_ubs_inds_vals_combined.end() )
-                     {
-                        ind_combined = changed_clique_ubs_inds_vals_combined.erase(ind_combined);   
-                     }
-                  }
-                  else if( (*ind_combined).first < (*ind_local).first )
-                  {
-                     ind_combined = changed_clique_ubs_inds_vals_combined.erase(ind_combined);
-                  }
-                  else if( (*ind_combined).first > (*ind_local).first )
-                  {
-                     std::advance(ind_local, 1);
-                  }
-                  else if( num.isLT((*ind_combined).second, (*ind_local).second) )
-                  {
-                     (*ind_combined).second = (*ind_local).second;
-                     ind_local = changed_clique_ubs_inds_vals_initbounds_local.first.erase(ind_local);
-                     std::advance(ind_combined, 1);
-                  }
-                  else
-                  {
-                     ind_local = changed_clique_ubs_inds_vals_initbounds_local.first.erase(ind_local);
-                     std::advance(ind_combined, 1);
-                  }
+                  while( il < changed_clique_ubs_inds_vals_initbounds_local.first.size() && changed_clique_ubs_inds_vals_initbounds_local.first[il].first < changed_clique_ubs_inds_vals_combined[ic].first )
+                     ++il;
+                  if( il == changed_clique_ubs_inds_vals_initbounds_local.first.size() )
+                     break;
+                  if( changed_clique_ubs_inds_vals_initbounds_local.first[il].first != changed_clique_ubs_inds_vals_combined[ic].first )
+                     continue;
+                  if( num.isLT( changed_clique_ubs_inds_vals_combined[ic].second, changed_clique_ubs_inds_vals_initbounds_local.first[il].second ) )
+                     changed_clique_ubs_inds_vals_combined[ic].second = changed_clique_ubs_inds_vals_initbounds_local.first[il].second;
+                  if( keep != ic )
+                     changed_clique_ubs_inds_vals_combined[keep] = std::move( changed_clique_ubs_inds_vals_combined[ic] );
+                  ++keep;
+                  ++il;
                }
+               changed_clique_ubs_inds_vals_combined.erase( changed_clique_ubs_inds_vals_combined.begin() + keep, changed_clique_ubs_inds_vals_combined.end() );
             }
          });
+
 
          initbounds = initupperbounds;
          changed_clique_lbs_inds_vals_initbounds_thread.clear();
@@ -444,30 +503,85 @@ class CliqueProbingView
          batchend = std::min( batchstart + 24, len );
       }
 
-
-      lb_implications_thread.combine_each([&](const std::vector<std::pair<int,int>>& lb_implications_local )
+      bool init_subs = false;
+      sub_candidates_thread.combine_each([&](const std::pair<std::vector<std::tuple<int,int, REAL, int, REAL>>,bool>& sub_candidates_local )
       {
-         for( unsigned int ind = 0; ind != binary_inds.size(); ++ind )
+         if( !init_subs && sub_candidates_local.second )
          {
-            lb_implications_combined[ind].first += lb_implications_local[ind].first;
-            if( lb_implications_local[ind].second > lb_implications_combined[ind].second )
-               lb_implications_combined[ind].second = lb_implications_local[ind].second;
+            sub_candidates_combined = sub_candidates_local.first;
+            init_subs = true;
+         }
+         else if( init_subs && sub_candidates_local.second )
+         {
+            int subs_size = 0;
+            int subs_index = 0;
+            for( int i = 0; i < static_cast<int>(sub_candidates_local.first.size()); i++ )
+            {
+               if( subs_index >= static_cast<int>(sub_candidates_combined.size()) )
+                  break;
+               if( std::get<0>( sub_candidates_local.first[i] ) < std::get<0>( sub_candidates_combined[subs_index] ) )
+                  continue;
+               while( std::get<0>( sub_candidates_local.first[i] ) > std::get<0>( sub_candidates_combined[subs_index] ) && subs_index < static_cast<int>(sub_candidates_combined.size()) - 1 )
+                  subs_index++;
+               if( std::get<0>( sub_candidates_local.first[i] ) == std::get<0>( sub_candidates_combined[subs_index] ) )
+               {
+                  /* We agree on the first fixing value */
+                  if( num.isEq( std::get<2>( sub_candidates_local.first[i] ), std::get<2>( sub_candidates_combined[subs_index] ) )
+                     && ( std::get<3>( sub_candidates_local.first[i] ) == -1 || std::get<3>( sub_candidates_combined[subs_index] ) == -1) )
+                  {
+                     std::get<1>( sub_candidates_combined[subs_index] ) = -1;
+                     if( std::get<3>( sub_candidates_local.first[i] ) != -1 )
+                     {
+                        std::get<3>( sub_candidates_combined[subs_index] ) = std::get<3>( sub_candidates_local.first[i] );
+                        std::get<4>( sub_candidates_combined[subs_index] ) = std::get<4>( sub_candidates_local.first[i] );
+                     }
+                  }
+                  /* First and second fixings correspond */
+                  else if( num.isEq( std::get<2>( sub_candidates_local.first[i] ), std::get<4>( sub_candidates_combined[subs_index] ) ) && std::get<1>( sub_candidates_combined[subs_index] ) != -1
+                     && std::get<3>( sub_candidates_local.first[i] ) == -1 && std::get<3>( sub_candidates_combined[subs_index] ) != -1 )
+                  {
+                     std::get<3>( sub_candidates_combined[subs_index] ) = std::get<1>( sub_candidates_combined[subs_index] );
+                     std::get<4>( sub_candidates_combined[subs_index] ) = std::get<2>( sub_candidates_combined[subs_index] );
+                     std::get<1>( sub_candidates_combined[subs_index] ) = -1;
+                     std::get<2>( sub_candidates_combined[subs_index] ) = std::get<2>( sub_candidates_local.first[i] );
+                  }
+                  else if( num.isEq( std::get<4>( sub_candidates_local.first[i] ), std::get<2>( sub_candidates_combined[subs_index] ) ) && std::get<1>( sub_candidates_local.first[i] ) != -1
+                     && std::get<3>( sub_candidates_combined[subs_index] ) == -1 && std::get<3>( sub_candidates_local.first[i] ) != -1 )
+                  {
+                     std::get<3>( sub_candidates_combined[subs_index] ) = std::get<1>( sub_candidates_local.first[i] );
+                     std::get<4>( sub_candidates_combined[subs_index] ) = std::get<2>( sub_candidates_local.first[i] );
+                     std::get<1>( sub_candidates_combined[subs_index] ) = -1;
+                  }
+                  /* We get a second fixing */
+                  else if( ( std::get<1>(sub_candidates_combined[subs_index]) != -1 || std::get<1>(sub_candidates_local.first[i]) != -1 )
+                     && std::get<3>(sub_candidates_combined[subs_index]) == -1 && std::get<3>(sub_candidates_local.first[i]) == -1 )
+                  {
+                     if( std::get<1>(sub_candidates_local.first[i]) == -1 )
+                     {
+                        std::get<3>(sub_candidates_combined[subs_index]) = std::get<1>(sub_candidates_combined[subs_index]);
+                        std::get<4>(sub_candidates_combined[subs_index]) = std::get<2>(sub_candidates_combined[subs_index]);
+                        std::get<1>(sub_candidates_combined[subs_index]) = std::get<1>(sub_candidates_local.first[i]);
+                        std::get<2>(sub_candidates_combined[subs_index]) = std::get<2>(sub_candidates_local.first[i]);
+                     }
+                     else
+                     {
+                        std::get<3>(sub_candidates_combined[subs_index]) = std::get<1>(sub_candidates_local.first[i]);
+                        std::get<4>(sub_candidates_combined[subs_index]) = std::get<2>(sub_candidates_local.first[i]);
+                     }
+                  }
+                  else
+                     continue;
+                  if( subs_index != subs_size )
+                     sub_candidates_combined[subs_size] = std::move(sub_candidates_combined[subs_index]);
+                  subs_size++;
+               }
+            }
+            sub_candidates_combined.resize( subs_size );
          }
       });
-      lb_implications_thread.clear();
 
 
-      ub_implications_thread.combine_each([&](const std::vector<std::pair<int,int>>& ub_implications_local )
-      {
-         for( unsigned int ind = 0; ind != binary_inds.size(); ++ind )
-         {
-            ub_implications_combined[ind].first += ub_implications_local[ind].first;
-            if( ub_implications_local[ind].second > ub_implications_combined[ind].second )
-               ub_implications_combined[ind].second = ub_implications_local[ind].second;
-         }
-      });
 
-      ub_implications_thread.clear();
 
       amount_of_work.combine_each([&]( int work ) {
          amountofwork += work;
@@ -477,8 +591,7 @@ class CliqueProbingView
       
       changed_clique_lbs_inds_vals = changed_clique_lbs_inds_vals_combined;
       changed_clique_ubs_inds_vals = changed_clique_ubs_inds_vals_combined;
-      ub_implications = ub_implications_combined;
-      lb_implications = lb_implications_combined;
+      sub_candidates = sub_candidates_combined;
       fix_to_zero = fix_to_zero_combined;
 
       return { fix_to_zero.end() - fix_to_zero.begin() == cliquelen && cliqueEquation, cliqueEquation && !equationBefore, cliquelen } ;
@@ -509,27 +622,11 @@ class CliqueProbingView
                {
                   changed_clique_ubs_inds_vals.emplace_back(var, probing_upper_bounds[var]);
                }
+               if( num.isEq( probing_upper_bounds[var], probing_lower_bounds[var] ) && problem.getLowerBounds()[var] != problem.getUpperBounds()[var]
+                  && !probing_domain_flags[var].test( ColFlag::kUbInf ) )
+                  sub_candidates.emplace_back( var, -1, probing_upper_bounds[var], -1, REAL( 0 ) );
             }
             initbounds = true;
-         }
-         for( unsigned int ind = 0; ind !=  binary_inds.size() ; ++ind )
-         {
-            assert( ind < binary_inds.size() );
-            assert( binary_inds[ind] < static_cast<int>(probing_lower_bounds.size()) );
-            if( num.isEq( 1.0, probing_lower_bounds[binary_inds[ind]] ) )
-            {
-               assert( ind < lb_implications.size() );
-               lb_implications[ind].first += 1;
-               lb_implications[ind].second = -1;
-            }
-            assert( ind < binary_inds.size());
-            assert( binary_inds[ind] < static_cast<int>(probing_upper_bounds.size()) );
-            if( num.isEq( 0.0, probing_upper_bounds[binary_inds[ind]] ) )
-            {
-               assert( ind < ub_implications.size() );
-               ub_implications[ind].first += 1;
-               ub_implications[ind].second = -1;
-            }
          }
          reset();
       }
@@ -544,8 +641,8 @@ class CliqueProbingView
             return { false, cliqueEquation && !equationBefore, i } ;
          }
          reset();
-         assert( probing_upper_bounds[cliqueind[i]] == 1.0 );
-         assert( probing_lower_bounds[cliqueind[i]] == 0.0 );
+         assert( probing_upper_bounds[varFromLit( cliqueind[i], ncols ).first] == 1.0 );
+         assert( probing_lower_bounds[varFromLit( cliqueind[i], ncols ).first] == 0.0 );
          setProbingColumn( i );
 
          propagateDomains();
@@ -553,28 +650,9 @@ class CliqueProbingView
          numpropagations += 1;
          if( isInfeasible() )
          {
-            fix_to_zero.emplace_back( probingCol );
+            fix_to_zero.emplace_back( probingLit );
             reset();
             continue;
-         }
-         for( unsigned int ind = 0; ind !=  binary_inds.size() ; ++ind )
-         {
-            assert( ind < binary_inds.size() );
-            assert( binary_inds[ind] < static_cast<int>(probing_lower_bounds.size()) );
-            if( num.isEq( 1.0, probing_lower_bounds[binary_inds[ind]] ) )
-            {
-               assert( ind < lb_implications.size() );
-               lb_implications[ind].first += 1;
-               lb_implications[ind].second = probingCol;
-            }
-            assert( ind < binary_inds.size());
-            assert( binary_inds[ind] < static_cast<int>(probing_upper_bounds.size()) );
-            if( num.isEq( 0.0, probing_upper_bounds[binary_inds[ind]] ) )
-            {
-               assert( ind < ub_implications.size() );
-               ub_implications[ind].first += 1;
-               ub_implications[ind].second = probingCol;
-            }
          }
          if( !initbounds )
          {
@@ -588,69 +666,131 @@ class CliqueProbingView
                {
                   changed_clique_ubs_inds_vals.emplace_back(std::pair<int,REAL> {var, probing_upper_bounds[var] } );
                }
+               if( num.isEq( probing_upper_bounds[var], probing_lower_bounds[var] ) && problem.getLowerBounds()[var] != problem.getUpperBounds()[var]
+                  && !probing_domain_flags[var].test( ColFlag::kUbInf ) )
+                  sub_candidates.emplace_back( var, i, probing_upper_bounds[var], -1, REAL( 0 ) );
             }
             initbounds = true;
             reset();
             continue;
          }
-         typename std::list<std::pair<int,REAL>>::iterator ind = changed_clique_lbs_inds_vals.begin();
-         while( ind != changed_clique_lbs_inds_vals.end() )
          {
-            if( num.isLT( probing_lower_bounds[(*ind).first], (*ind).second ) )
+            std::size_t keep = 0;
+            for( std::size_t k = 0; k < changed_clique_lbs_inds_vals.size(); ++k )
             {
-               (*ind).second = probing_lower_bounds[(*ind).first];
+               auto& entry = changed_clique_lbs_inds_vals[k];
+               if( num.isLT( probing_lower_bounds[entry.first], entry.second ) )
+                  entry.second = probing_lower_bounds[entry.first];
+               if( !num.isLE( probing_lower_bounds[entry.first], problem.getLowerBounds()[entry.first] ) )
+               {
+                  if( keep != k )
+                     changed_clique_lbs_inds_vals[keep] = std::move( entry );
+                  ++keep;
+               }
             }
-            if( num.isLE(probing_lower_bounds[(*ind).first], problem.getLowerBounds()[(*ind).first] ) )
-            {
-               ind = changed_clique_lbs_inds_vals.erase(ind);
-            }
-            else
-               std::advance(ind, 1);
+            changed_clique_lbs_inds_vals.erase( changed_clique_lbs_inds_vals.begin() + keep, changed_clique_lbs_inds_vals.end() );
          }
-         ind = changed_clique_ubs_inds_vals.begin();
-         while( ind != changed_clique_ubs_inds_vals.end() )
          {
-            if( num.isGT( probing_upper_bounds[(*ind).first], (*ind).second ) )
+            std::size_t keep = 0;
+            for( std::size_t k = 0; k < changed_clique_ubs_inds_vals.size(); ++k )
             {
-               (*ind).second = probing_upper_bounds[(*ind).first];
+               auto& entry = changed_clique_ubs_inds_vals[k];
+               if( num.isGT( probing_upper_bounds[entry.first], entry.second ) )
+                  entry.second = probing_upper_bounds[entry.first];
+               if( !num.isGE( probing_upper_bounds[entry.first], problem.getUpperBounds()[entry.first] ) )
+               {
+                  if( keep != k )
+                     changed_clique_ubs_inds_vals[keep] = std::move( entry );
+                  ++keep;
+               }
             }
-            if( num.isGE(probing_upper_bounds[(*ind).first], problem.getUpperBounds()[(*ind).first] ) )
-            {
-               ind = changed_clique_ubs_inds_vals.erase(ind);
-            }
-            else
-               std::advance(ind, 1);
+            changed_clique_ubs_inds_vals.erase( changed_clique_ubs_inds_vals.begin() + keep, changed_clique_ubs_inds_vals.end() );
          }
-        reset();
+         int subsize = 0;
+            for( int var = 0; var < static_cast<int>(sub_candidates.size()); ++var )
+            {
+               /* We need to have a fixing */
+               if( !num.isEq( probing_upper_bounds[std::get<0>( sub_candidates[var] )], probing_lower_bounds[std::get<0>( sub_candidates[var] )] )
+                  || probing_domain_flags[std::get<0>( sub_candidates[var] )].test( ColFlag::kUbInf ) )
+                  continue;
+               /* There can only be two different fixing values */
+               if( std::get<3>( sub_candidates[var] ) != -1 && (!num.isEq( probing_upper_bounds[std::get<0>( sub_candidates[var] )],
+               std::get<2>( sub_candidates[var] )) && !num.isEq( probing_upper_bounds[std::get<0>( sub_candidates[var] )],
+               std::get<4>( sub_candidates[var] ) ) ) )
+                  continue;
+               /* Only one of the fixings (that in first position) may be attained multiple times, the all zero fixing can't be the other one */
+               if( std::get<1>( sub_candidates[var] ) == -1 && num.isEq( probing_upper_bounds[std::get<0>( sub_candidates[var] )],
+               std::get<4>( sub_candidates[var] ) ) && std::get<3>( sub_candidates[var] ) != -1 )
+                  continue;
+               /* If this is first occasion of the second fixing, insert it */
+               if( std::get<3>( sub_candidates[var] ) == -1
+                  && !num.isEq(std::get<2>( sub_candidates[var] ), probing_upper_bounds[std::get<0>( sub_candidates[var] )] ) )
+               {
+                  std::get<3>( sub_candidates[var] ) = i;
+                  std::get<4>( sub_candidates[var] ) = probing_upper_bounds[std::get<0>( sub_candidates[var] )];
+               }
+               /* If this is the second occasion of the second fixing, switch it with the first */
+               else if( num.isEq( probing_upper_bounds[std::get<0>( sub_candidates[var] )],
+               std::get<4>( sub_candidates[var] ) ) && std::get<3>( sub_candidates[var] ) != -1 )
+               {
+                  std::get<4>( sub_candidates[var] ) = std::get<2>( sub_candidates[var] );
+                  std::get<3>( sub_candidates[var] ) = std::get<1>( sub_candidates[var] );
+                  std::get<1>( sub_candidates[var] ) = -1;
+                  std::get<2>( sub_candidates[var] ) = probing_upper_bounds[std::get<0>( sub_candidates[var] )];
+               }
+               /* If this is the second occasion of the first fixing, mark it */
+               else if( std::get<1>( sub_candidates[var] ) != -1 )
+                  std::get<1>( sub_candidates[var] ) = -1;
+               if( subsize != var )
+                  sub_candidates[subsize] = std::move( sub_candidates[var] );
+               ++subsize;
+            }
+            sub_candidates.resize( subsize );
+         reset();
        }
 
       return { fix_to_zero.end() - fix_to_zero.begin() == cliquelen && cliqueEquation, cliqueEquation && !equationBefore, cliquelen } ;
 #endif
    }
 
+   /// sets the literals of the clique for probing: col == -1 sets all literals
+   /// to false, otherwise the literal at position col is set to true and all
+   /// other literals are set to false
    void
    setProbingColumn( const int col )
    {
       if( col == -1 )
       {
-         probingCol = cliqueind[0];
+         probingLit = -1;
+         probingCol = varFromLit( cliqueind[0], ncols ).first;
          for( int i = 0; i < cliquelen; ++i )
-         {
-            changeUb( cliqueind[i], 0.0 );
-         }
+            setLiteral( cliqueind[i], false );
       }
       else
       {
          assert(col >= 0 && col < static_cast<int>(cliqueind.size() ));
-         probingCol = cliqueind[col];
-         changeLb( probingCol, 1.0 );
+         probingLit = cliqueind[col];
+         probingCol = varFromLit( probingLit, ncols ).first;
+         setLiteral( probingLit, true );
          for( int i = 0; i < cliquelen; ++i )
          {
             if( i == col )
                continue;
-            changeUb( cliqueind[i], 0.0 );
+            setLiteral( cliqueind[i], false );
          }
       }
+   }
+
+   /// a positive literal is true iff the column is 1, a negative literal is
+   /// true iff the column is 0
+   void
+   setLiteral( const int lit, const bool value )
+   {
+      const auto var = varFromLit( lit, ncols );
+      if( var.second == value )
+         changeLb( var.first, 1.0 );
+      else
+         changeUb( var.first, 0.0 );
    }
 
    void
@@ -662,8 +802,7 @@ class CliqueProbingView
     changed_clique_lbs_inds_vals.clear();
     assert(changed_clique_ubs_inds_vals.empty());
     assert(changed_clique_lbs_inds_vals.empty());
-    lb_implications.clear();
-    ub_implications.clear();
+    sub_candidates.clear();
     fix_to_zero.clear();
     cliqueind.clear();
     probingClique = -1;
@@ -794,12 +933,14 @@ class CliqueProbingView
    Vec<ColFlags> probing_domain_flags;
    Vec<RowActivity<REAL>> probing_activities;
 
-   std::list<std::pair<int,REAL>> changed_clique_lbs_inds_vals;
-   std::list<std::pair<int,REAL>> changed_clique_ubs_inds_vals;
+   Vec<std::pair<int,REAL>> changed_clique_lbs_inds_vals;
+   Vec<std::pair<int,REAL>> changed_clique_ubs_inds_vals;
 
    Vec<int> binary_inds;
-   Vec<std::pair<int,int>> lb_implications;
-   Vec<std::pair<int,int>> ub_implications;
+   /* First int for variable index, second int for index of variable that caused first fixing (-1 if this was the all zero assignment or if the fixing has
+    * already occurred at least twice, this fixing is also always moved to be the first), first REAL for first fixing value, third int for variable index
+    * that caused the second fixing (-1 if this hasn't occurred yet), second REAL for second fixing value */
+   Vec<std::tuple<int,int,REAL,int,REAL>> sub_candidates;
    Vec<int> fix_to_zero;
 
    Vec<int> prop_activities;
@@ -807,7 +948,9 @@ class CliqueProbingView
 
    bool infeasible;
    int round;
+   int ncols;
    int probingCol;
+   int probingLit;
    int probingClique;
    bool probingValue;
    Vec<int> cliqueind;
@@ -851,7 +994,9 @@ CliqueProbingView<REAL>::CliqueProbingView( const Problem<REAL>& problem_,
    infeasible = false;
    amountofwork = 0;
    numpropagations = 0;
+   ncols = problem_.getNCols();
    probingCol = -1;
+   probingLit = -1;
    probingClique = -1;
    probingValue = false;
    otherValueInfeasible = false;
@@ -930,6 +1075,7 @@ CliqueProbingView<REAL>::reset()
    next_prop_activities.clear();
    infeasible = false;
    probingCol = -1;
+   probingLit = -1;
 }
 
 template <typename REAL>
@@ -1101,12 +1247,18 @@ template <typename REAL>
 bool
 CliqueProbingView<REAL>::analyzeImplications()
 {
+   // fix_to_zero contains the literals that are set to false
    for( int ind = 0; ind < static_cast<int>(fix_to_zero.end() - fix_to_zero.begin()); ++ind )
    {
-
-      boundChanges.emplace_back(
-         CliqueProbingBoundChg<REAL>( true, fix_to_zero[ind], 0.0, -1 ) );
+      const auto var = varFromLit( fix_to_zero[ind], ncols );
+      if( var.second )
+         boundChanges.emplace_back(
+            CliqueProbingBoundChg<REAL>( true, var.first, 0.0, -1 ) );
+      else
+         boundChanges.emplace_back(
+            CliqueProbingBoundChg<REAL>( false, var.first, 1.0, -1 ) );
    }
+   const int firstcliquecol = varFromLit( cliqueind[0], ncols ).first;
    if( fix_to_zero.end() - fix_to_zero.begin() == cliquelen && cliqueEquation )
    {
       return true;
@@ -1116,34 +1268,45 @@ CliqueProbingView<REAL>::analyzeImplications()
       return false;
    else
    {
-      for( typename std::list<std::pair<int,REAL>>::iterator col = changed_clique_lbs_inds_vals.begin();
-      col != changed_clique_lbs_inds_vals.end(); std::advance(col,1) )
+      for( const auto& col : changed_clique_lbs_inds_vals )
       {
          boundChanges.emplace_back(
-            CliqueProbingBoundChg<REAL>( false, (*col).first, (*col).second, cliqueind[0] ) );
+            CliqueProbingBoundChg<REAL>( false, col.first, col.second, firstcliquecol ) );
       }
-      for( typename std::list<std::pair<int,REAL>>::iterator col = changed_clique_ubs_inds_vals.begin();
-      col != changed_clique_ubs_inds_vals.end(); std::advance(col,1) )
+      for( const auto& col : changed_clique_ubs_inds_vals )
       {
          boundChanges.emplace_back(
-            CliqueProbingBoundChg<REAL>( true, (*col).first, (*col).second, cliqueind[0] ) );
+            CliqueProbingBoundChg<REAL>( true, col.first, col.second, firstcliquecol ) );
       }
-      for( int ind = 0; ind < static_cast<int>(binary_inds.end() - binary_inds.begin()); ++ind )
+      for( int ind = 0; ind < static_cast<int>(sub_candidates.size()); ++ind )
       {
-         if( lb_implications[ind].first == cliquelen - static_cast<int>(fix_to_zero.size())
-            - static_cast<int>(cliqueEquation) && ub_implications[ind].first == 1 
-            && ub_implications[ind].second != -1 && binary_inds[ind] != ub_implications[ind].second )
+         const auto& cand = sub_candidates[ind];
+         if( std::get<3>( cand ) == -1 )
+            continue;
+         const int col = std::get<0>( cand );
+         const REAL firstvalue = std::get<2>( cand );
+         const REAL secondvalue = std::get<4>( cand );
+         const auto second = varFromLit( cliqueind[std::get<3>( cand )], ncols );
+         bool usesecond = second.first != col;
+         bool usefirst = false;
+         if( std::get<1>( cand ) != -1 )
          {
-            substitutions.emplace_back(
-               CliqueProbingSubstitution<REAL>( binary_inds[ind], -1.0, ub_implications[ind].second, 1.0 ) );
+            const auto first = varFromLit( cliqueind[std::get<1>( cand )], ncols );
+            usefirst = first.first != col && ( !usesecond || first.first < second.first );
+            if( usefirst )
+               usesecond = false;
          }
-         else if( ub_implications[ind].first == cliquelen - static_cast<int>(fix_to_zero.size())
-            - static_cast<int>(cliqueEquation) && lb_implications[ind].first == 1 
-            && lb_implications[ind].second != -1 && binary_inds[ind] != lb_implications[ind].second )
-         {
+         if( !usesecond && !usefirst )
+            continue;
+         const auto lit = usefirst ? varFromLit( cliqueind[std::get<1>( cand )], ncols ) : second;
+         const REAL valuetrue = usefirst ? firstvalue : secondvalue;
+         const REAL valuefalse = usefirst ? secondvalue : firstvalue;
+         if( lit.second )
             substitutions.emplace_back(
-               CliqueProbingSubstitution<REAL>( binary_inds[ind], 1.0, lb_implications[ind].second, 0.0 ) );
-         }
+               CliqueProbingSubstitution<REAL>( col, valuetrue - valuefalse, lit.first, valuefalse ) );
+         else
+            substitutions.emplace_back(
+               CliqueProbingSubstitution<REAL>( col, valuefalse - valuetrue, lit.first, valuetrue ) );
       }
       return false;
    }

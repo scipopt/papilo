@@ -17,7 +17,7 @@ available at [github.com/scipopt/papilo](https://github.com/scipopt/papilo).
 
 # Dependencies
 
-External dependencies that need to be installed by the user are the Intel TBB >= 2020, or TBB from oneAPI runtime library and boost >= 1.65 headers.
+External dependencies that need to be installed by the user are the Intel TBB >= 2020, or TBB from oneAPI runtime library and boost >= 1.67 headers.
 The executable additionally requires some of the boost runtime libraries that are not required when PaPILO is used as
 a library.
 Under the folder `external/` there are additional packages that are directly included within PaPILO and have a
@@ -341,7 +341,7 @@ and grants write access to an instance of `papilo::Reductions<REAL>`. A presolve
 to the reductions class. This is only the broad picture and there are some more details that we omit here for brevity.
 Looking at some of the default implemented presolvers can help for understanding further details and also the resources in the next section.
 
-Finally when a new presolve method is implemented it needs to be added to the `papilo::Presolve<REAL>` instance that is used for presolving.
+Finally, when a new presolve method is implemented it needs to be added to the `papilo::Presolve<REAL>` instance that is used for presolving.
 Assuming the new presolve method is called `MyPresolveMethod` this is achiev
 ed by the following call:
 ```
@@ -400,24 +400,26 @@ and is available under https://www.youtube.com/watch?v=JKAyyWXGeQM.
 
 Since version 3.0.0, PaPILO is available under Apache License 2.0.
 
-# Contributors
+# Team
 
-[Ambros Gleixner](https://www.zib.de/members/gleixner) ([@ambros-gleixner](https://github.com/ambros-gleixner)) &mdash; project head
+[Alexander Hoen](https://alexhoen.github.io/)  ([@alexhoen](https://github.com/alexhoen)) &mdash; main developer
 
-[Alexander Hoen](https://www.zib.de/members/hoen)  ([@alexhoen](https://github.com/alexhoen)) &mdash; main developer
-
-[Jacob von Holly-Ponientzietz](https://www.zib.de/members/vonholly-ponientzietz) ([@JacobvonHolly-Ponientzietz](https://github.com/JacobvonHolly-Ponientzietz)) &mdash; Clique Merging
-
-[Dominik Kamp](https://www.wm.uni-bayreuth.de/de/team/kamp_dominik/index.php)  ([@DominikKamp](https://github.com/DominikKamp)) &mdash; developer
+[Ambros Gleixner](https://www.zib.de/userpage/gleixner/) ([@ambros-gleixner](https://github.com/ambros-gleixner)) &mdash; project head
 
 
-#### Former Contributors
+#### Further Contributors
+
+Alice Boucher ([@aliceb-nv](https://github.com/aliceb-nv)) &mdash; GF2 presolver
 
 Ivet Galabova ([@galabovaa](https://github.com/galabovaa)) &mdash; initial draft for dual postsolve
 
 [Leona Gottwald](https://www.zib.de/members/gottwald)  ([@lgottwald](https://github.com/lgottwald)) &mdash; creator and former main developer
 
 [Katrin Halbig](https://www.datascience.nat.fau.eu/research/groups/amio/members/katrin-halbig/) ([@khalbig](https://github.com/khalbig)) &mdash; presolver for GCD based reductions on inequalities (SimplifyIneq), strengthening in DualFix
+
+[Jacob von Holly-Ponientzietz](https://www.zib.de/members/vonholly-ponientzietz) ([@JacobvonHolly-Ponientzietz](https://github.com/JacobvonHolly-Ponientzietz)) &mdash; Clique Merging, Clique Probing
+
+[Dominik Kamp](https://www.zib.de/de/members/kamp)  ([@DominikKamp](https://github.com/DominikKamp)) &mdash; developer
 
 Gabriel Kressin ([@GabrielKP](https://github.com/GabrielKP)) &mdash; numerical statistics, testing
 
@@ -428,3 +430,6 @@ Anass Meskini &mdash; general development and contributions to substitution pres
 [Daniel Rehfeldt](https://www.zib.de/members/rehfeldt) ([@dRehfeldt](https://github.com/dRehfeldt)) &mdash; core data structures and MPS parsing
 
 [Franziska Schlösser](https://www.zib.de/members/schloesser)  ([@fschloesser](https://github.com/fschloesser)) &mdash; build system
+
+Wietze Koops &mdash ([@wkoops](https://github.com/wkoops)) &mdash; RoundingSAT interface
+
