@@ -610,14 +610,9 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       while( batchstart < static_cast<int>(probingCliques.end() - probingCliques.begin()) )
       {
          propagate_cliques( batchstart, std::min(batchend, static_cast<int>(probingCliques.end() - probingCliques.begin())) );
-         int numcliquebc = 0;
          int numcliquesubs = 0;
 #ifdef PAPILO_TBB
          int numcliquereductions = 0;
-         clique_probing_bound_changes.combine_each([&numcliquebc](
-            Vec<CliqueProbingBoundChg<REAL>>& clique_probing_bound_changes_local) {
-            numcliquebc += static_cast<int>(clique_probing_bound_changes_local.size());
-         });
          clique_probing_subs.combine_each([&numcliquesubs](
             Vec<CliqueProbingSubstitution<REAL>>& clique_probing_substitutions_local) {
             numcliquesubs += static_cast<int>(clique_probing_substitutions_local.size());
@@ -658,7 +653,6 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
          if( infeasible || numcliquereductions
             <= deltanumpropagations * cliquereductionfactor )
 #else
-         numcliquebc = static_cast<int>(clique_probing_bound_changes.size());
          numcliquesubs = static_cast<int>(clique_probing_subs.size());
          ++boundscanepoch;
          int ndistinctcliquebc = 0;
