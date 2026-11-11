@@ -232,6 +232,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    const int nrows = problem.getNRows();
    const CliqueTable& cliqueTable = problem.getCliqueTable();
    const int ncliques = cliqueTable.nCliques();
+   std::cout << "\nCliques at the start of clique probing:" << ncliques << "\n";
    // (clique index in the clique table, (score, is equation))
    Vec<std::pair<int,std::pair<int,bool>>> cliques;
    cliques.reserve( ncliques );
