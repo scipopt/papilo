@@ -35,6 +35,8 @@
 #include "papilo/misc/Hash.hpp"
 #include "papilo/misc/Vec.hpp"
 #include "papilo/misc/compress_vector.hpp"
+#include "papilo/misc/Timer.hpp"
+#include <iostream>
 #include <algorithm>
 #include <atomic>
 #include <boost/functional/hash.hpp>
@@ -55,6 +57,7 @@ class Probing : public PresolveMethod<REAL>
    Vec<int> nprobed;
    Vec<int> nprobedcliques;
    int unsuccessfulcliqueprobing = 0;
+   double clique_probing_time = 0.0;
    int maxinitialbadgesize = 1000;
    int minbadgesize = 10;
    int max_badge_size = DEFAULT_MAX_BADGE_SIZE;
@@ -232,6 +235,8 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    const int nrows = problem.getNRows();
    const CliqueTable& cliqueTable = problem.getCliqueTable();
    const int ncliques = cliqueTable.nCliques();
+   double clique_phase_seconds = 0.0;
+   Timer clique_phase_timer( clique_phase_seconds );
    std::cout << "\nCliques at the start of clique probing:" << ncliques << "\n";
    // (clique index in the clique table, (score, is equation))
    Vec<std::pair<int,std::pair<int,bool>>> cliques;
@@ -1033,6 +1038,13 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       if( ncliquesidechgs > 0 )
          result = PresolveStatus::kReduced;
    }
+
+   /* everything above belongs to clique probing; regular probing starts
+    * with the candidate sort below
+    */
+   clique_probing_time += clique_phase_timer.getTime();
+   std::cout << "Total time spent on clique probing: " << clique_probing_time
+             << " s" << std::endl;
 
    boost::sort::pdqsort( probing_cands.begin(), probing_cands.end(),
             [this, &probing_scores, &colsize, &colperm]( int col1, int col2 )
