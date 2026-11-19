@@ -487,6 +487,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    std::atomic_int infeasible_variable{ -1 };
    int batchend = 0;
    int totalnumpropagations = 0;
+   int nprobedvars = 0;
    Vec<CliqueProbingSubstitution<REAL>> cliquesubstitutions;
    Vec<CliqueProbingBoundChg<REAL>> cliqueBoundChanges;
    int ncliquefixings = 0;
@@ -736,6 +737,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
             probing_scores[col] = -100000;
             probedvars.emplace( col );
          }
+         nprobedvars += finalinds[clique];
       }
 
       ncliquesubstitutions = -cliquesubstitutions.size();
@@ -1046,6 +1048,34 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    std::cout << "Total time spent on clique probing: " << clique_probing_time
              << " s" << std::endl;
 
+   /* report of the clique-probing phase, in the format consumed by
+    * Paper/logParser.py and Paper/logParserVars.py
+    */
+   if( unsuccessfulcliqueprobing <= numcliquefails )
+   {
+      std::cout << "\n\nClique Probing on "
+                << std::min( static_cast<int>( probingCliques.size() ), batchend )
+                << " Cliques with " << totalnumpropagations
+                << " propagations on " << nprobedvars
+                << " duplicate variables and " << probedvars.size()
+                << " individual variables led to " << ncliquefixings
+                << " fixings, "
+#ifdef PAPILO_TBB
+                << static_cast<int>( change_to_equation_comb.size() )
+#else
+                << static_cast<int>( change_to_equation.size() )
+#endif
+                << " changed lhs/rhs, "
+                << static_cast<int>( cliqueBoundChanges.size() )
+                << " " << ncliqueboundchgs
+                << " Bound Changes and "
+                << static_cast<int>( cliquesubstitutions.size() )
+                << " " << ncliquesubstitutions
+                << " Substitutions in \n"
+                << clique_probing_time
+                << " seconds." << std::endl;
+   }
+
    boost::sort::pdqsort( probing_cands.begin(), probing_cands.end(),
             [this, &probing_scores, &colsize, &colperm]( int col1, int col2 )
             {
@@ -1133,6 +1163,7 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    assert(current_badge_end <= static_cast<int>(probing_cands.size()));
    int n_useless = 0;
    bool abort = false;
+   double probingstarttime = timer.getTime();
 
    HashMap<std::pair<int, int>, int, boost::hash<std::pair<int, int>>> substitutionsPos;
    Vec<ProbingSubstitution<REAL>> substitutions;
@@ -1334,6 +1365,18 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
           } );
 #endif
       nsubstitutions += substitutions.size();
+
+      {
+         const double probingtime = timer.getTime() - probingstarttime;
+         std::cout << "\nNormal probing on " << badge_size
+                   << " variables found " << nfixings
+                   << " fixings, " << nsubstitutions
+                   << " Substitutions and " << nboundchgs
+                   << " Boundchanges in " << probingtime
+                   << " seconds." << std::endl;
+         probingstarttime = timer.getTime();
+      }
+
       current_badge_start = current_badge_end;
 
       if( nfixings == 0 && nboundchgs == 0 && nsubstitutions == 0 )
