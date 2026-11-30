@@ -116,10 +116,8 @@ option(HEADER_ONLY "turn off compiling specialized templates into library" OFF)
 
 if(BUILD_SHARED_LIBS)
    message(STATUS "Building shared libraries.")
-   set(PAPILO_HAS_PIC 1)
 else()
    message(STATUS "Building static libraries.")
-   set(PAPILO_HAS_PIC 0)
 endif()
 
 # Make 'Release' the default build type.
@@ -399,6 +397,14 @@ endif()
 if(BUILD_TESTING)
    enable_testing()
    add_subdirectory(${PROJECT_SOURCE_DIR}/test)
+endif()
+
+# Store PIC flag.
+get_target_property(libpapilocore_pic libpapilo-core POSITION_INDEPENDENT_CODE)
+if(libpapilocore_pic)
+   set(PAPILO_HAS_PIC 1)
+else()
+   set(PAPILO_HAS_PIC 0)
 endif()
 
 ##### INSTALLATION #####
