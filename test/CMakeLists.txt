@@ -22,7 +22,9 @@ if(PAPILO_HAS_BOOST_IOSTREAMS)
       ${BOOST_REQUIRED_TESTS}
 #      "finding-the-right-value-in-postsolve-for-a-column-fixed-pos-inf"
 #      "finding-the-right-value-in-postsolve-for-a-column-fixed-neg-inf"
-      "mps-parser-loading-simple-problem"
+       "mps-writer-objective-constant"
+       "mps-writer-maximization"
+       "mps-parser-loading-simple-problem"
       )
    set(BOOST_REQUIRED_TEST_FILES
       ${BOOST_REQUIRED_TEST_FILES}
