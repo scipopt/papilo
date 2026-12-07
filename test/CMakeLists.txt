@@ -21,10 +21,13 @@ if (Boost_IOSTREAMS_FOUND AND Boost_SERIALIZATION_FOUND AND Boost_PROGRAM_OPTION
 #            "finding-the-right-value-in-postsolve-for-a-column-fixed-pos-inf"
 #            "finding-the-right-value-in-postsolve-for-a-column-fixed-neg-inf"
             "mps-parser-loading-simple-problem"
+            "mps-writer-objective-constant"
+            "mps-writer-maximization"
             )
     set(BOOST_REQUIRED_TEST_FILES
 #            papilo/core/PostsolveTest.cpp
             papilo/io/MpsParserTest.cpp
+            papilo/io/MpsWriterTest.cpp
             )
 else ()
     set(BOOST_REQUIRED_TESTS "")
