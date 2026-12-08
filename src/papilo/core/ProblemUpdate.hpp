@@ -41,6 +41,7 @@
 #include "papilo/misc/Num.hpp"
 #include "papilo/verification/EmptyCertificate.hpp"
 #include "papilo/verification/VeriPb.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <random>
 
@@ -438,6 +439,16 @@ class ProblemUpdate
       return problem.removeRedundantBounds( num, problem.getColFlags(),
                                             problem.getRowActivities() );
    }
+
+   /// makes space in the storage of the matrix for the entries that the
+   /// given reductions add to it and returns false if one of them is in an
+   /// inactive column: for a transaction, this ends the call; for all
+   /// reductions of a presolver, given before they are applied to make space
+   /// for all of them at once, these entries are skipped
+   bool
+   makeSpaceForNewEntries( const Reduction<REAL>* first,
+                           const Reduction<REAL>* last,
+                           bool allreductions = false );
 
    /// returns true if the given transaction conflicts with the current state of
    /// changes and false otherwise
@@ -2009,6 +2020,90 @@ ProblemUpdate<REAL>::removeEmptyColumns()
    return PresolveStatus::kUnchanged;
 }
 
+template <typename REAL>
+bool
+ProblemUpdate<REAL>::makeSpaceForNewEntries( const Reduction<REAL>* first,
+                                             const Reduction<REAL>* last,
+                                             bool allreductions )
+{
+   ConstraintMatrix<REAL>& constraintMatrix = problem.getConstraintMatrix();
+   const Vec<ColFlags>& cflags = problem.getColFlags();
+   Vec<std::pair<int, int>> newentries;
+   bool active = true;
+
+   for( const Reduction<REAL>* iter = first; iter != last; ++iter )
+   {
+      if( iter->row < 0 || iter->col < 0 )
+         continue;
+      const auto rowvec = constraintMatrix.getRowCoefficients( iter->row );
+      const int* indices = rowvec.getIndices();
+      if( !std::binary_search( indices, indices + rowvec.getLength(),
+                               iter->col ) )
+      {
+         if( cflags[iter->col].test( ColFlag::kInactive ) )
+         {
+            if( !allreductions )
+               return false;
+            active = false;
+            continue;
+         }
+         newentries.emplace_back( iter->row, iter->col );
+      }
+   }
+
+   if( newentries.empty() )
+      return active;
+
+   std::sort( newentries.begin(), newentries.end() );
+   newentries.erase( std::unique( newentries.begin(), newentries.end() ),
+                     newentries.end() );
+
+   // the rows, or the columns if transposed, that need more space and the
+   // space they need; newentries is sorted by these
+   Vec<int> indices;
+   Vec<int> space;
+   auto reserve = [&]( const IndexRange* ranges, bool transposed )
+   {
+      indices.clear();
+      space.clear();
+      int maxmissing = 0;
+      for( std::size_t i = 0; i < newentries.size(); )
+      {
+         const int index = newentries[i].first;
+         std::size_t j = i;
+         while( j < newentries.size() && newentries[j].first == index )
+            ++j;
+         const int needed = (int)( j - i );
+         const int missing =
+             needed - ( ranges[index + 1].start - ranges[index].end );
+         if( missing > 0 )
+         {
+            indices.push_back( index );
+            space.push_back( needed );
+            maxmissing = std::max( maxmissing, missing );
+         }
+         i = j;
+      }
+      // shift at most maxshiftperrow nonzeros for each missing space, or
+      // only maxshiftperrow for all reductions of a presolver, or else
+      // reallocate the storage
+      constraintMatrix.reserveSpace(
+          indices, space,
+          allreductions ? presolveOptions.maxshiftperrow
+                        : presolveOptions.maxshiftperrow * maxmissing,
+          transposed );
+   };
+
+   reserve( constraintMatrix.getRangeInfo().first, false );
+
+   for( auto& entry : newentries )
+      std::swap( entry.first, entry.second );
+   std::sort( newentries.begin(), newentries.end() );
+
+   reserve( constraintMatrix.getMatrixTranspose().getRowRanges(), true );
+   return active;
+}
+
 /// returns true if the given transaction conflicts with the current state of
 /// changes and false otherwise
 template <typename REAL>
@@ -2126,6 +2221,15 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
    }
    else if( conflictType == ConflictType::kPostpone )
       return ApplyResult::kPostponed;
+
+   // make space for the new matrix entries before anything is changed, as a
+   // transaction cannot be applied in part
+   if( !makeSpaceForNewEntries( first, last ) )
+   {
+      msg.detailed( "REJECTED transaction: new matrix entry in an inactive "
+                    "column\n" );
+      return ApplyResult::kRejected;
+   }
 
    print_detailed( first, last );
 

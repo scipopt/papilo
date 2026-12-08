@@ -317,4 +317,101 @@ setupProblemWIthCliques()
    Problem<double> problem = pb.build();
    return problem;
 }
+
+TEST_CASE( "transaction-makes-space-for-new-entries", "[core]" )
+{
+   // the row x0 + x1 <= 1 has space for a few more entries; the second row
+   // gives each column an entry and so space for more
+   const int ncols = 10;
+   Vec<std::tuple<int, int, double>> entries{ { 0, 0, 1.0 }, { 0, 1, 1.0 } };
+   for( int col = 0; col < ncols; ++col )
+      entries.emplace_back( 1, col, 1.0 );
+   auto build = [&]()
+   {
+      ProblemBuilder<double> problemBuilder;
+      problemBuilder.setNumRows( 2 );
+      problemBuilder.setNumCols( ncols );
+      problemBuilder.setColLbAll( Vec<double>( ncols, 0.0 ) );
+      problemBuilder.setColUbAll( Vec<double>( ncols, 1.0 ) );
+      problemBuilder.setColIntegralAll( Vec<uint8_t>( ncols, 1 ) );
+      problemBuilder.setObjAll( Vec<double>( ncols, -1.0 ) );
+      problemBuilder.setRowLhsInfAll( { 1, 1 } );
+      problemBuilder.setRowRhsAll( { 1.0, 5.0 } );
+      problemBuilder.addEntryAll( entries );
+      Problem<double> problem = problemBuilder.build();
+      problem.recomputeAllActivities();
+      return problem;
+   };
+
+   // a transaction that adds all other columns to the first row
+   Reductions<double> reductions{};
+   {
+      TransactionGuard<double> tg{ reductions };
+      reductions.changeRowRHS( 0, 2.0 );
+      for( int col = 2; col < ncols; ++col )
+         reductions.changeMatrixEntry( 0, col, 1.0 );
+   }
+   const auto& tx = reductions.getTransactions()[0];
+   const Reduction<double>* first =
+       reductions.getReductions().data() + tx.start;
+   const Reduction<double>* last = reductions.getReductions().data() + tx.end;
+
+   Num<double> num{};
+   Message msg{};
+   Statistics statistics{};
+
+   for( int maxshift : { 10, 0 } )
+   {
+      // the row has not enough space; the transaction is applied after
+      // shifting the second row, or without shifting after reallocating
+      Problem<double> problem = build();
+      const auto& ranges = problem.getConstraintMatrix().getRangeInfo().first;
+      REQUIRE( ranges[1].start - ranges[0].end < ncols - 2 );
+      PresolveOptions presolveOptions{};
+      presolveOptions.maxshiftperrow = maxshift;
+      PostsolveStorage<double> postsolve{ problem, num, presolveOptions };
+      ProblemUpdate<double> problemUpdate{
+          problem, postsolve, statistics, presolveOptions, num, msg };
+      REQUIRE( problemUpdate.applyTransaction( first, last,
+                                               ArgumentType::kPrimal ) ==
+               ApplyResult::kApplied );
+      REQUIRE( problem.getConstraintMatrix().getRowSizes()[0] == ncols );
+      REQUIRE( problem.getConstraintMatrix().getRowSizes()[1] == ncols );
+      REQUIRE( problem.getConstraintMatrix().getRightHandSides()[0] == 2.0 );
+      for( int col = 0; col < ncols; ++col )
+         REQUIRE( problem.getConstraintMatrix().getColSizes()[col] == 2 );
+   }
+
+   {
+      // a new entry in an inactive column is rejected
+      Problem<double> problem = build();
+      PresolveOptions presolveOptions{};
+      PostsolveStorage<double> postsolve{ problem, num, presolveOptions };
+      ProblemUpdate<double> problemUpdate{
+          problem, postsolve, statistics, presolveOptions, num, msg };
+      problem.getColFlags()[5].set( ColFlag::kFixed );
+      REQUIRE( problemUpdate.applyTransaction( first, last,
+                                               ArgumentType::kPrimal ) ==
+               ApplyResult::kRejected );
+      REQUIRE( problem.getConstraintMatrix().getRowSizes()[0] == 2 );
+   }
+
+   {
+      // space for all reductions at once skips the inactive column: the
+      // first row gets space for the 7 other new entries
+      Problem<double> problem = build();
+      PresolveOptions presolveOptions{};
+      presolveOptions.maxshiftperrow = 0;
+      PostsolveStorage<double> postsolve{ problem, num, presolveOptions };
+      ProblemUpdate<double> problemUpdate{
+          problem, postsolve, statistics, presolveOptions, num, msg };
+      problem.getColFlags()[5].set( ColFlag::kFixed );
+      REQUIRE( !problemUpdate.makeSpaceForNewEntries( first, last, true ) );
+      const auto& matrix = problem.getConstraintMatrix();
+      const auto& ranges = matrix.getRangeInfo().first;
+      REQUIRE( ranges[1].start - ranges[0].end >= ncols - 3 );
+      REQUIRE( matrix.getRowSizes()[0] == 2 );
+   }
+}
+
 } // namespace papilo

@@ -102,6 +102,13 @@ class SparseStorage
    shiftRows( const int* rowinds, int ninds, int maxshiftperrow,
               const Vec<int>& requiredSpareSpace );
 
+   /// reallocates the storage, keeping the indices of the rows, so that each
+   /// row has the free space of a new storage and the given rows, sorted by
+   /// index, have at least the given free space in addition
+   void
+   reallocate( const int* rowinds, int ninds,
+               const Vec<int>& requiredSpareSpace );
+
    int
    getNCols() const
    {
@@ -698,6 +705,52 @@ SparseStorage<REAL>::compress( const Vec<int>& rowsize, const Vec<int>& colsize,
    }
 
    return colsmap;
+}
+
+template <typename REAL>
+void
+SparseStorage<REAL>::reallocate( const int* rowinds, int ninds,
+                                 const Vec<int>& requiredSpareSpace )
+{
+   assert( (int)requiredSpareSpace.size() == ninds );
+   assert( std::is_sorted( rowinds, rowinds + ninds ) );
+
+   Vec<IndexRange> newranges( nRows + 1 );
+   int alloc = 0;
+   int next = 0;
+   for( int r = 0; r < nRows; ++r )
+   {
+      const int length = rowranges[r].end - rowranges[r].start;
+      int rowalloc = std::max( computeRowAlloc( length ), length );
+      if( next < ninds && rowinds[next] == r )
+      {
+         rowalloc = std::max( rowalloc, computeRowAlloc( length ) +
+                                            requiredSpareSpace[next] );
+         ++next;
+      }
+      newranges[r].start = alloc;
+      newranges[r].end = alloc + length;
+      alloc += rowalloc;
+   }
+   newranges[nRows].start = alloc;
+   newranges[nRows].end = alloc;
+
+   Vec<REAL> newvalues( alloc );
+   Vec<int> newcolumns( alloc );
+   for( int r = 0; r < nRows; ++r )
+   {
+      std::move( values.begin() + rowranges[r].start,
+                 values.begin() + rowranges[r].end,
+                 newvalues.begin() + newranges[r].start );
+      std::copy( columns.begin() + rowranges[r].start,
+                 columns.begin() + rowranges[r].end,
+                 newcolumns.begin() + newranges[r].start );
+   }
+
+   values.swap( newvalues );
+   columns.swap( newcolumns );
+   rowranges.swap( newranges );
+   nAlloc = alloc;
 }
 
 template <typename REAL>

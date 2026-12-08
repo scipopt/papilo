@@ -5,6 +5,7 @@
 Fixed bugs
 ----------
 
+- ProblemUpdate: make space in the matrix for the new entries of the transactions of a presolver before they are applied, by shifting rows or else by reallocating the storage, to avoid partially applied transactions that are reported as rejected
 - SimplifyInequalities: exclude int64_t boundaries from gcd calculation to avoid type exception
 - SingletonStuffing: add infeasibility check for integral equations before substituting a singleton integral column
 - DualFix: lock column bounds and rows when fixing a column to avoid fixing to a bound that was changed by another presolver in the same round (#99)
