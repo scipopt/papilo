@@ -29,6 +29,7 @@ if(PAPILO_HAS_BOOST_IOSTREAMS)
    set(BOOST_REQUIRED_TEST_FILES
       ${BOOST_REQUIRED_TEST_FILES}
       papilo/io/MpsParserTest.cpp
+      papilo/io/MpsWriterTest.cpp
       )
 endif()
 
@@ -83,6 +84,13 @@ endif()
 
 set(unit_tests
    "matrix-buffer"
+   "sparse-storage-from-triplets"
+   "sparse-storage-compress"
+   "sparse-storage-from-triplets-compress-on-transpose"
+   "sparse-storage-transposed-compress"
+   "change-coefficient-rejects-row-without-spare-space"
+   "change-coefficient-rejects-column-without-spare-space"
+   "change-coefficient-uses-the-last-spare-slot"
    "vector-comparisons"
    "matrix-comparisons"
 
@@ -139,7 +147,7 @@ set(unit_tests
 
    #FreeVarSubstitution
    "happy-path-test-free-variable-detection"
-        "free-variable-substitution-detects-infeasible-integer-equation"
+   "free-variable-substitution-detects-infeasible-integer-equation"
 
    #Implied Integer
    "happy-path-implied-integer-detection"
@@ -184,6 +192,7 @@ set(unit_tests
    "parallel_col_detection_cont_and_two_int_columns"
    "parallel_col_detection_cont_and_two_int_columns_fractional"
    "parallel_col_postsolve_int_into_cont"
+   "parallel_col_postsolve_int_into_cont_infinite_bounds"
    "parallel_col_detection_singleton_integer_columns"
    "parallel_col_detection_singleton_continuous_columns"
    "parallel_col_detection_singleton_obj_not_parallel"
@@ -198,6 +207,7 @@ set(unit_tests
    "parallel_col_postsolve_int_int_not_on_bounds"
    "parallel_col_postsolve_cont_free_col1_col2_on_bounds"
    "probing-substitution-of-integer-by-binary"
+   "probing-substitution-of-column-with-infinite-bound"
 
    #Singleton Column
    "happy-path-singleton-column"
@@ -206,12 +216,13 @@ set(unit_tests
    "happy-path-singleton-column-implied-bounds-negative-coeff-neg-bounds"
    "happy-path-singleton-column-implied-bounds-positive-coeff-pos-bounds"
    "happy-path-singleton-column-implied-bounds-positive-coeff-neg-bounds"
+   "happy-path-singleton-column-infinity-bounds-equation"
 
    #Singleton Stuffing
    "singleton-stuffing-make-sure-to-first-set-bounds-to-infinity"
    "singleton-stuffing-ensure-integrality"
-        "singleton-stuffing-ensure-integrality-not-divisible"
-        "singleton-stuffing-ensure-integrality-side-not-exactly-integral"
+   "singleton-stuffing-ensure-integrality-not-divisible"
+   "singleton-stuffing-ensure-integrality-side-not-exactly-integral"
 
    #Simple Probing
    "simple-probing-trivial-example"
@@ -220,36 +231,48 @@ set(unit_tests
    "simple-different-int-coeff"
    "simple-different-int-coeff-pt2"
 
-        #Simple Substitution
-        "simple-substitution-happy-path-for-2-int"
-        "simple-substitution-happy-path-for-2-continuous"
-        "simple-substitution-happy-path-for-continuous-and-integer"
-        "simple-substitution-happy-path-for-int-continuous-coeff"
-        "simple-substitution-should_return_feasible_if_gcd_of_coeff_is_in_rhs"
-        "simple-substitution-should_return_infeasible_if_gcd_of_coeff_is_in_rhs"
-        "simple-substitution-simple-substitution-for-2-int"
-        "simple-substitution-2-negative-integer"
-        "simple-substitution-feasible-gcd"
-        "simple-substitution-gcd-uses-bounds-of-row-columns"
-        "simple-substitution-gcd-large-bezout-solution"
-        "simple-substitution-non-coprime"
-        "simple-substitution-violated-gcd"
+   #Simple Substitution
+   "simple-substitution-happy-path-for-2-int"
+   "simple-substitution-happy-path-for-2-continuous"
+   "simple-substitution-happy-path-for-continuous-and-integer"
+   "simple-substitution-happy-path-for-int-continuous-coeff"
+   "simple-substitution-should_return_feasible_if_gcd_of_coeff_is_in_rhs"
+   "simple-substitution-should_return_infeasible_if_gcd_of_coeff_is_in_rhs"
+   "simple-substitution-simple-substitution-for-2-int"
+   "example_10_1_in_constraint_integer_programming"
+   "simple-substitution-2-negative-integer"
+   "simple-substitution-feasible-gcd"
+   "simple-substitution-gcd-uses-bounds-of-row-columns"
+   "simple-substitution-gcd-large-bezout-solution"
+   "simple-substitution-non-coprime"
+   "simple-substitution-violated-gcd"
 
    #Simplify Inequality
    "happy-path-simplify-inequalities"
    "simplify_inequ_doesnt_lock_more_rows"
    "simplify_inequ_doesnt_apply_lb_and_ub_on_one_row"
-        "simplify_inequ_lhs_close_to_multiple_of_gcd"
-        "simplify_inequ_side_tolerance_not_scaled_by_gcd"
+   "simplify_inequ_lhs_close_to_multiple_of_gcd"
+   "simplify_inequ_side_tolerance_not_scaled_by_gcd"
 
    #Sparsify
    "happy-path-sparsify"
    "happy-path-sparsify-two-equalities"
    "failed-path-sparsify-if-misses-one-for-integer"
-        "failed-path-sparsify-negligible-scale"
-        "happy-path-sparsify-small-scale"
+   "failed-path-sparsify-negligible-scale"
+   "happy-path-sparsify-small-scale"
+   "happy-path-sparsify-if-misses-one-for-continuous_2"
+   "failed-path-sparsify-if-misses-two-for-continuous"
 
    "happy-path-gf2"
+   "gf2-rows-not-at-start-of-matrix"
+   "gf2-rejected-row-does-not-pollute-system"
+   "gf2-singular-system-is-not-infeasible"
+   "gf2-inconsistent-system-is-infeasible"
+   "gf2-key-variable-outside-bounds-is-infeasible"
+   "gf2-overdetermined-system"
+   "gf2-underdetermined-system-partial-fixing"
+   "gf2-key-variable-with-conflicting-values-is-infeasible"
+   "gf2-arbitrary-integral-rhs"
 
    #CliqueMerging
    "clique-merging-basic"

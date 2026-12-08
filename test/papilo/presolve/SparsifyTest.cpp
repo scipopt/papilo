@@ -155,7 +155,17 @@ TEST_CASE( "failed-path-sparsify-if-misses-one-for-integer", "[presolve]" )
 }
 
 
-//TODO: test disabled
+// TODO: test disabled (and not registered in test/CMakeLists.txt) because
+//       Sparsify returns kUnchanged here. The equation c1 + c2 + c3 = 4 would
+//       cancel c2 and c3 in c2 + c3 <= 2 and add c1, i.e. save one nonzero.
+//       Sparsify::execute counts the cancelled nonzeros without the pivot
+//       entry (ncancel starts at currcancel and only counts the further entries
+//       with equal scale), so it computes a net gain of 0 instead of 1 and
+//       rejects the candidate. The same off-by-one rejects every cancellation
+//       with a net gain of exactly one nonzero. Decide whether to fix the count
+//       in Sparsify (changes presolve results, needs a benchmark run) or to
+//       expect kUnchanged here; then re-enable the REQUIRE and register the
+//       test.
 TEST_CASE( "happy-path-sparsify-if-misses-one-for-continuous", "[presolve]" )
 {
    Num<double> num{};

@@ -29,7 +29,7 @@
 papilo::SparseStorage<double>
 setupSparseMatrix();
 
-TEST_CASE( "sparse storage can be created from triplets", "[core]" )
+TEST_CASE( "sparse-storage-from-triplets", "[core]" )
 {
    papilo::SparseStorage<double> matrix = setupSparseMatrix();
 
@@ -92,7 +92,7 @@ TEST_CASE( "sparse storage can be created from triplets", "[core]" )
    }
 }
 
-TEST_CASE( "sparse matrix can be compressed", "[core]" )
+TEST_CASE( "sparse-storage-compress", "[core]" )
 {
    papilo::SparseStorage<double> matrix = setupSparseMatrix();
 
@@ -159,9 +159,7 @@ TEST_CASE( "sparse matrix can be compressed", "[core]" )
    }
 }
 
-TEST_CASE(
-    "sparse storage can be created from triplets and compressed on transpose",
-    "[core]" )
+TEST_CASE( "sparse-storage-from-triplets-compress-on-transpose", "[core]" )
 {
    papilo::SparseStorage<double> transpose = setupSparseMatrix().getTranspose();
 
@@ -233,7 +231,7 @@ TEST_CASE(
    }
 }
 
-TEST_CASE( "transposed sparse matrix can be compressed", "[core]" )
+TEST_CASE( "sparse-storage-transposed-compress", "[core]" )
 {
    papilo::SparseStorage<double> transpose =setupSparseMatrix().getTranspose();
 
