@@ -109,6 +109,11 @@ Fixed bugs
 
 @section RN303 PaPILO 3.0.3
 
+Features
+--------
+
+- CliqueStrengthening: new presolver (disabled by default) that builds a conflict graph from all rows, including complemented binaries, extends each clique row greedily by binaries that conflict with all of its binaries, and removes the clique rows contained in an extended row
+
 Fixed bugs
 ----------
 

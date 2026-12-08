@@ -43,6 +43,7 @@
 #endif
 #include "papilo/misc/Vec.hpp"
 #include "papilo/presolvers/CliqueMerging.hpp"
+#include "papilo/presolvers/CliqueStrengthening.hpp"
 #include "papilo/presolvers/CoefficientStrengthening.hpp"
 #include "papilo/presolvers/ConstraintPropagation.hpp"
 #include "papilo/presolvers/DominatedCols.hpp"
@@ -114,6 +115,7 @@ class Presolve
       addPresolveMethod( uptr( new SimpleSubstitution<REAL>() ) );
       addPresolveMethod( uptr( new CliqueMerging<REAL>() ) );
       addPresolveMethod( uptr( new GF2<REAL>() ) );
+      addPresolveMethod( uptr( new CliqueStrengthening<REAL>() ) );
 
       //exhaustive presolvers
       addPresolveMethod( uptr( new ImplIntDetection<REAL>() ) );

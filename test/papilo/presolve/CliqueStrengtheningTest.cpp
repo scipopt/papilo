@@ -1,0 +1,518 @@
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+/*                                                                           */
+/*               This file is part of the program and library                */
+/*    PaPILO --- Parallel Presolve for Integer and Linear Optimization       */
+/*                                                                           */
+/* Copyright (C) 2020-2026 Zuse Institute Berlin (ZIB)                       */
+/*                                                                           */
+/* Licensed under the Apache License, Version 2.0 (the "License");           */
+/* you may not use this file except in compliance with the License.          */
+/* You may obtain a copy of the License at                                   */
+/*                                                                           */
+/*     http://www.apache.org/licenses/LICENSE-2.0                            */
+/*                                                                           */
+/* Unless required by applicable law or agreed to in writing, software       */
+/* distributed under the License is distributed on an "AS IS" BASIS,         */
+/* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  */
+/* See the License for the specific language governing permissions and       */
+/* limitations under the License.                                            */
+/*                                                                           */
+/* You should have received a copy of the Apache-2.0 license                 */
+/* along with PaPILO; see the file LICENSE. If not visit scipopt.org.        */
+/*                                                                           */
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+#include "papilo/presolvers/CliqueStrengthening.hpp"
+#include "papilo/core/PresolveMethod.hpp"
+#include "papilo/core/Problem.hpp"
+#include "papilo/core/ProblemBuilder.hpp"
+#include "papilo/external/catch/catch_amalgamated.hpp"
+
+#include <map>
+#include <set>
+#include <tuple>
+
+using namespace papilo;
+
+namespace
+{
+
+struct Row
+{
+   Vec<std::pair<int, double>> entries;
+   double lhs;
+   double rhs;
+   bool lhsinf;
+   bool rhsinf;
+};
+
+Row
+lessEqual( Vec<std::pair<int, double>> entries, double rhs )
+{
+   return Row{ std::move( entries ), 0.0, rhs, true, false };
+}
+
+Row
+greaterEqual( Vec<std::pair<int, double>> entries, double lhs )
+{
+   return Row{ std::move( entries ), lhs, 0.0, false, true };
+}
+
+/// builds a problem whose columns are binary unless listed in continuous
+/// with bounds [0, 10]
+Problem<double>
+setupProblem( int ncols, const Vec<Row>& rows,
+              const std::set<int>& continuous = {} )
+{
+   Vec<std::string> columnNames;
+   Vec<double> objective( ncols, -1.0 );
+   Vec<double> lowerBounds( ncols, 0.0 );
+   Vec<double> upperBounds( ncols, 1.0 );
+   Vec<uint8_t> isIntegral( ncols, 1 );
+   for( int j = 0; j < ncols; ++j )
+   {
+      columnNames.push_back( "x" + std::to_string( j ) );
+      if( continuous.count( j ) )
+      {
+         upperBounds[j] = 10.0;
+         isIntegral[j] = 0;
+      }
+   }
+
+   Vec<std::string> rowNames;
+   Vec<double> lhs;
+   Vec<double> rhs;
+   Vec<uint8_t> lhsInfinity;
+   Vec<uint8_t> rhsInfinity;
+   Vec<std::tuple<int, int, double>> entries;
+   for( int i = 0; i < (int)rows.size(); ++i )
+   {
+      rowNames.push_back( "r" + std::to_string( i ) );
+      lhs.push_back( rows[i].lhs );
+      rhs.push_back( rows[i].rhs );
+      lhsInfinity.push_back( rows[i].lhsinf ? 1 : 0 );
+      rhsInfinity.push_back( rows[i].rhsinf ? 1 : 0 );
+      for( const auto& e : rows[i].entries )
+         entries.emplace_back( i, e.first, e.second );
+   }
+
+   ProblemBuilder<double> pb;
+   pb.reserve( (int)entries.size(), (int)rows.size(), ncols );
+   pb.setNumRows( (int)rows.size() );
+   pb.setNumCols( ncols );
+   pb.setColUbAll( upperBounds );
+   pb.setColLbAll( lowerBounds );
+   pb.setObjAll( objective );
+   pb.setObjOffset( 0.0 );
+   pb.setColIntegralAll( isIntegral );
+   pb.setRowLhsAll( lhs );
+   pb.setRowRhsAll( rhs );
+   pb.setRowLhsInfAll( lhsInfinity );
+   pb.setRowRhsInfAll( rhsInfinity );
+   pb.addEntryAll( entries );
+   pb.setColNameAll( columnNames );
+   pb.setRowNameAll( rowNames );
+   pb.setProblemName( "matrix for testing clique strengthening" );
+   return pb.build();
+}
+
+/// the reductions of a call, sorted by kind
+struct Result
+{
+   PresolveStatus status;
+   int nextended;
+   int nremoved;
+   std::set<int> redundant;
+   std::map<std::pair<int, int>, double> entries;
+   std::map<int, double> newrhs;
+   std::map<int, double> newlhs;
+   std::set<int> lockedrows;
+   /// columns whose bounds are locked
+   std::set<int> lockedcols;
+   int ntransactions;
+};
+
+Result
+run( Problem<double>& problem )
+{
+   CliqueStrengthening<double> presolvingMethod{};
+   double time = 0.0;
+   Timer t{ time };
+   Statistics statistics{};
+   PresolveOptions presolveOptions{};
+   PostsolveStorage<double> postsolve =
+       PostsolveStorage<double>( problem, {}, presolveOptions );
+   ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                        presolveOptions, {}, {} );
+   Reductions<double> reductions{};
+   int cause = -1;
+
+   Result result;
+   result.status = presolvingMethod.execute( problem, problemUpdate, {},
+                                             reductions, t, cause );
+   result.nextended = presolvingMethod.getNExtended();
+   result.nremoved = presolvingMethod.getNRemoved();
+   result.ntransactions = (int)reductions.getTransactions().size();
+   for( int i = 0; i < (int)reductions.size(); ++i )
+   {
+      const auto& red = reductions.getReduction( i );
+      if( red.row >= 0 && red.col >= 0 )
+         result.entries[{ red.row, red.col }] = red.newval;
+      else if( red.row >= 0 && red.col == RowReduction::REDUNDANT )
+         result.redundant.insert( red.row );
+      else if( red.row >= 0 && red.col == RowReduction::RHS )
+         result.newrhs[red.row] = red.newval;
+      else if( red.row >= 0 && red.col == RowReduction::LHS )
+         result.newlhs[red.row] = red.newval;
+      else if( red.row >= 0 && red.col == RowReduction::LOCKED )
+         result.lockedrows.insert( red.row );
+      else if( red.col >= 0 && red.row == ColReduction::BOUNDS_LOCKED )
+         result.lockedcols.insert( red.col );
+   }
+   return result;
+}
+
+} // namespace
+
+TEST_CASE( "clique-strengthening-edges", "[presolve]" )
+{
+   // the edges of a triangle: x0 + x1 <= 1, x0 + x2 <= 1, x1 + x2 <= 1
+   // become the clique x0 + x1 + x2 <= 1
+   Problem<double> problem =
+       setupProblem( 3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                          lessEqual( { { 0, 1.0 }, { 2, 1.0 } }, 1.0 ),
+                          lessEqual( { { 1, 1.0 }, { 2, 1.0 } }, 1.0 ) } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.ntransactions == 1 );
+   REQUIRE( result.nextended == 1 );
+   REQUIRE( result.nremoved == 2 );
+   REQUIRE( result.entries.size() == 1 );
+   REQUIRE( result.entries.at( { 0, 2 } ) == 1.0 );
+   REQUIRE( result.newrhs.empty() );
+   REQUIRE( result.redundant == std::set<int>{ 1, 2 } );
+   REQUIRE( result.lockedrows == std::set<int>{ 0, 1, 2 } );
+   REQUIRE( result.lockedcols == std::set<int>{ 0, 1, 2 } );
+}
+
+TEST_CASE( "clique-strengthening-conflicts-of-other-rows", "[presolve]" )
+{
+   // r0: x0 + x1 <= 1 is a clique row
+   // r1: 4 x0 + 4 x2 + 3 x3 + x4 <= 7, x4 >= 0 continuous: x0 and x2
+   //     conflict, x3 does not
+   // r2: 2 x1 + 2 x2 <= 3 is a clique row
+   // r0 becomes x0 + x1 + x2 <= 1, r2 is removed, r1 stays
+   Problem<double> problem = setupProblem(
+       5,
+       { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+         lessEqual( { { 0, 4.0 }, { 2, 4.0 }, { 3, 3.0 }, { 4, 1.0 } }, 7.0 ),
+         lessEqual( { { 1, 2.0 }, { 2, 2.0 } }, 3.0 ) },
+       { 4 } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.nextended == 1 );
+   REQUIRE( result.nremoved == 1 );
+   REQUIRE( result.entries.size() == 1 );
+   REQUIRE( result.entries.at( { 0, 2 } ) == 1.0 );
+   REQUIRE( result.redundant == std::set<int>{ 2 } );
+   REQUIRE( result.lockedrows.count( 1 ) == 0 );
+}
+
+TEST_CASE( "clique-strengthening-complemented-literal", "[presolve]" )
+{
+   // r0: x0 + x1 <= 1, r1: x0 - x2 <= 0, r2: x1 - x2 <= 0
+   // x0, x1 and 1 - x2 form a clique: x0 + x1 + 1 - x2 <= 1
+   Problem<double> problem =
+       setupProblem( 3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                          lessEqual( { { 0, 1.0 }, { 2, -1.0 } }, 0.0 ),
+                          lessEqual( { { 1, 1.0 }, { 2, -1.0 } }, 0.0 ) } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.nextended == 1 );
+   REQUIRE( result.nremoved == 2 );
+   REQUIRE( result.entries.size() == 1 );
+   REQUIRE( result.entries.at( { 0, 2 } ) == -1.0 );
+   REQUIRE( result.newrhs.at( 0 ) == 0.0 );
+   REQUIRE( result.redundant == std::set<int>{ 1, 2 } );
+}
+
+TEST_CASE( "clique-strengthening-keeps-rows-that-fix", "[presolve]" )
+{
+   // r0: 48 x0 + 48 x1 + 53 x2 <= 48 makes x0, x1 and x2 conflict but also
+   // fixes x2 to zero, so that it is not a clique row and stays
+   // r1: x0 + x1 <= 1 becomes x0 + x1 + x2 <= 1
+   Problem<double> problem = setupProblem(
+       3, { lessEqual( { { 0, 48.0 }, { 1, 48.0 }, { 2, 53.0 } }, 48.0 ),
+            lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ) } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.nextended == 1 );
+   REQUIRE( result.nremoved == 0 );
+   REQUIRE( result.entries.size() == 1 );
+   REQUIRE( result.entries.at( { 1, 2 } ) == 1.0 );
+   REQUIRE( result.redundant.empty() );
+}
+
+TEST_CASE( "clique-strengthening-greater-equal", "[presolve]" )
+{
+   // r0: -2 x0 - 2 x1 >= -3 is the clique row x0 + x1 <= 1 as a greater-equal
+   // row with other coefficients, r1: x0 + x2 <= 1, r2: x1 + x2 <= 1
+   // r0 becomes -x0 - x1 - x2 >= -1
+   Problem<double> problem =
+       setupProblem( 3, { greaterEqual( { { 0, -2.0 }, { 1, -2.0 } }, -3.0 ),
+                          lessEqual( { { 0, 1.0 }, { 2, 1.0 } }, 1.0 ),
+                          lessEqual( { { 1, 1.0 }, { 2, 1.0 } }, 1.0 ) } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.nextended == 1 );
+   REQUIRE( result.nremoved == 2 );
+   REQUIRE( result.entries.size() == 3 );
+   REQUIRE( result.entries.at( { 0, 0 } ) == -1.0 );
+   REQUIRE( result.entries.at( { 0, 1 } ) == -1.0 );
+   REQUIRE( result.entries.at( { 0, 2 } ) == -1.0 );
+   REQUIRE( result.newlhs.at( 0 ) == -1.0 );
+   REQUIRE( result.redundant == std::set<int>{ 1, 2 } );
+}
+
+TEST_CASE( "clique-strengthening-contained-row", "[presolve]" )
+{
+   // r0: x0 + x1 + x2 <= 1 contains r1: x0 + x2 <= 1, which is removed
+   // without an extension
+   Problem<double> problem = setupProblem(
+       3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 }, { 2, 1.0 } }, 1.0 ),
+            lessEqual( { { 0, 1.0 }, { 2, 1.0 } }, 1.0 ) } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.nextended == 0 );
+   REQUIRE( result.nremoved == 1 );
+   REQUIRE( result.entries.empty() );
+   REQUIRE( result.redundant == std::set<int>{ 1 } );
+   REQUIRE( result.lockedrows == std::set<int>{ 0, 1 } );
+}
+
+TEST_CASE( "clique-strengthening-no-clique", "[presolve]" )
+{
+   // x0 + x1 + x2 <= 2 has no conflicts
+   Problem<double> problem = setupProblem(
+       3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 }, { 2, 1.0 } }, 2.0 ) } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kUnchanged );
+   REQUIRE( result.ntransactions == 0 );
+}
+
+TEST_CASE( "clique-strengthening-apply", "[presolve]" )
+{
+   // the reductions for the triangle with the complemented literal apply:
+   // r0 becomes x0 + x1 - x2 <= 0 and r1 and r2 are removed
+   Problem<double> problem =
+       setupProblem( 3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                          lessEqual( { { 0, 1.0 }, { 2, -1.0 } }, 0.0 ),
+                          lessEqual( { { 1, 1.0 }, { 2, -1.0 } }, 0.0 ) } );
+   problem.recomputeAllActivities();
+
+   CliqueStrengthening<double> presolvingMethod{};
+   Num<double> num{};
+   Message msg{};
+   double time = 0.0;
+   Timer t{ time };
+   Statistics statistics{};
+   PresolveOptions presolveOptions{};
+   PostsolveStorage<double> postsolve =
+       PostsolveStorage<double>( problem, num, presolveOptions );
+   ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                        presolveOptions, num, msg );
+   Reductions<double> reductions{};
+   int cause = -1;
+
+   REQUIRE( presolvingMethod.execute( problem, problemUpdate, num, reductions,
+                                      t, cause ) == PresolveStatus::kReduced );
+   REQUIRE( reductions.getTransactions().size() == 1 );
+
+   const auto& transaction = reductions.getTransactions()[0];
+   const auto result = problemUpdate.applyTransaction(
+       reductions.getReductions().data() + transaction.start,
+       reductions.getReductions().data() + transaction.end,
+       ArgumentType::kPrimal );
+   REQUIRE( result == ApplyResult::kApplied );
+   problemUpdate.flushChangedCoeffs();
+   problemUpdate.flush( true );
+
+   const auto& matrix = problem.getConstraintMatrix();
+   REQUIRE( problem.getRowFlags()[1].test( RowFlag::kRedundant ) );
+   REQUIRE( problem.getRowFlags()[2].test( RowFlag::kRedundant ) );
+   const auto row = matrix.getRowCoefficients( 0 );
+   REQUIRE( row.getLength() == 3 );
+   std::map<int, double> coefficients;
+   for( int k = 0; k < row.getLength(); ++k )
+      coefficients[row.getIndices()[k]] = row.getValues()[k];
+   REQUIRE( coefficients ==
+            std::map<int, double>{ { 0, 1.0 }, { 1, 1.0 }, { 2, -1.0 } } );
+   REQUIRE( matrix.getRightHandSides()[0] == 0.0 );
+}
+
+TEST_CASE( "clique-strengthening-overlapping-cliques-apply", "[presolve]" )
+{
+   // two triangles that share x2: x0 x1 x2 and x2 x3 x4; both extensions
+   // change rows with x2 and are applied one after the other
+   Problem<double> problem =
+       setupProblem( 5, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                          lessEqual( { { 0, 1.0 }, { 2, 1.0 } }, 1.0 ),
+                          lessEqual( { { 1, 1.0 }, { 2, 1.0 } }, 1.0 ),
+                          lessEqual( { { 3, 1.0 }, { 4, 1.0 } }, 1.0 ),
+                          lessEqual( { { 2, 1.0 }, { 3, 1.0 } }, 1.0 ),
+                          lessEqual( { { 2, 1.0 }, { 4, 1.0 } }, 1.0 ) } );
+   problem.recomputeAllActivities();
+
+   CliqueStrengthening<double> presolvingMethod{};
+   Num<double> num{};
+   Message msg{};
+   double time = 0.0;
+   Timer t{ time };
+   Statistics statistics{};
+   PresolveOptions presolveOptions{};
+   PostsolveStorage<double> postsolve =
+       PostsolveStorage<double>( problem, num, presolveOptions );
+   ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                        presolveOptions, num, msg );
+   Reductions<double> reductions{};
+   int cause = -1;
+
+   REQUIRE( presolvingMethod.execute( problem, problemUpdate, num, reductions,
+                                      t, cause ) == PresolveStatus::kReduced );
+   REQUIRE( presolvingMethod.getNExtended() == 2 );
+   REQUIRE( presolvingMethod.getNRemoved() == 4 );
+   REQUIRE( reductions.getTransactions().size() == 2 );
+
+   for( const auto& transaction : reductions.getTransactions() )
+      REQUIRE( problemUpdate.applyTransaction(
+                   reductions.getReductions().data() + transaction.start,
+                   reductions.getReductions().data() + transaction.end,
+                   ArgumentType::kPrimal ) == ApplyResult::kApplied );
+   problemUpdate.flushChangedCoeffs();
+   problemUpdate.flush( true );
+
+   const auto& rflags = problem.getRowFlags();
+   REQUIRE( !rflags[0].test( RowFlag::kRedundant ) );
+   REQUIRE( !rflags[3].test( RowFlag::kRedundant ) );
+   for( int row : { 1, 2, 4, 5 } )
+      REQUIRE( rflags[row].test( RowFlag::kRedundant ) );
+   REQUIRE( problem.getConstraintMatrix().getRowSizes()[0] == 3 );
+   REQUIRE( problem.getConstraintMatrix().getRowSizes()[3] == 3 );
+}
+
+TEST_CASE( "clique-strengthening-large-extension-apply", "[presolve]" )
+{
+   // x0 + x1 <= 1 extends to the clique x0 + ... + x19 <= 1 of the knapsack
+   // row 2 x0 + ... + 2 x19 + y <= 3; the knapsack row 2 x1 + 2 x20 + ... +
+   // 2 x39 + y <= 3 makes the degree of x1 large, so the candidates are
+   // checked against x1 by their cliques, and the greedy extension changes
+   // to the adjacency among the candidates after a few of them
+   Vec<std::pair<int, double>> first;
+   Vec<std::pair<int, double>> second{ { 1, 2.0 } };
+   for( int j = 0; j < 20; ++j )
+      first.emplace_back( j, 2.0 );
+   for( int j = 20; j < 40; ++j )
+      second.emplace_back( j, 2.0 );
+   first.emplace_back( 40, 1.0 );
+   second.emplace_back( 40, 1.0 );
+   Problem<double> problem =
+       setupProblem( 41,
+                     { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                       lessEqual( first, 3.0 ), lessEqual( second, 3.0 ) },
+                     { 40 } );
+   problem.recomputeAllActivities();
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.ntransactions == 1 );
+   REQUIRE( result.nextended == 1 );
+   REQUIRE( result.nremoved == 0 );
+   std::map<std::pair<int, int>, double> expected;
+   for( int j = 2; j < 20; ++j )
+      expected[{ 0, j }] = 1.0;
+   REQUIRE( result.entries == expected );
+   REQUIRE( result.newrhs.empty() );
+   REQUIRE( result.redundant.empty() );
+
+   CliqueStrengthening<double> presolvingMethod{};
+   Num<double> num{};
+   Message msg{};
+   double time = 0.0;
+   Timer t{ time };
+   Statistics statistics{};
+   PresolveOptions presolveOptions{};
+   PostsolveStorage<double> postsolve =
+       PostsolveStorage<double>( problem, num, presolveOptions );
+   ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                        presolveOptions, num, msg );
+   Reductions<double> reductions{};
+   int cause = -1;
+   REQUIRE( presolvingMethod.execute( problem, problemUpdate, num, reductions,
+                                      t, cause ) == PresolveStatus::kReduced );
+   REQUIRE( reductions.getTransactions().size() == 1 );
+   const auto& transaction = reductions.getTransactions()[0];
+   REQUIRE( problemUpdate.applyTransaction(
+                reductions.getReductions().data() + transaction.start,
+                reductions.getReductions().data() + transaction.end,
+                ArgumentType::kPrimal ) == ApplyResult::kApplied );
+   problemUpdate.flushChangedCoeffs();
+   problemUpdate.flush( true );
+
+   const auto row = problem.getConstraintMatrix().getRowCoefficients( 0 );
+   REQUIRE( row.getLength() == 20 );
+   for( int k = 0; k < row.getLength(); ++k )
+   {
+      REQUIRE( row.getIndices()[k] == k );
+      REQUIRE( row.getValues()[k] == 1.0 );
+   }
+   REQUIRE( problem.getConstraintMatrix().getRightHandSides()[0] == 1.0 );
+}
+
+TEST_CASE( "clique-strengthening-greedy-adds-one-of-nonadjacent", "[presolve]" )
+{
+   // for each of x14, ..., x17 the knapsack row 2 x0 + ... + 2 x13 + 2 x_b +
+   // y <= 3: x2, ..., x17 all conflict with x0 and x1 and x2, ..., x13 with
+   // each other, but x14, ..., x17 do not conflict with each other, so the
+   // greedy extension of x0 + x1 <= 1 by decreasing degree takes x2, ...,
+   // x13 and then only x14, partly by the adjacency among the candidates
+   Vec<Row> rows{ lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ) };
+   for( int b = 14; b < 18; ++b )
+   {
+      Vec<std::pair<int, double>> entries;
+      for( int j = 0; j < 14; ++j )
+         entries.emplace_back( j, 2.0 );
+      entries.emplace_back( b, 2.0 );
+      entries.emplace_back( 18, 1.0 );
+      rows.push_back( lessEqual( entries, 3.0 ) );
+   }
+   Problem<double> problem = setupProblem( 19, rows, { 18 } );
+
+   Result result = run( problem );
+
+   REQUIRE( result.status == PresolveStatus::kReduced );
+   REQUIRE( result.nextended == 1 );
+   std::map<std::pair<int, int>, double> expected;
+   for( int j = 2; j < 15; ++j )
+      expected[{ 0, j }] = 1.0;
+   REQUIRE( result.entries == expected );
+   REQUIRE( result.lockedrows == std::set<int>{ 0 } );
+   std::set<int> lockedcols;
+   for( int j = 0; j < 15; ++j )
+      lockedcols.insert( j );
+   REQUIRE( result.lockedcols == lockedcols );
+}
