@@ -250,6 +250,11 @@ set(unit_tests
         "happy-path-sparsify-small-scale"
 
    "happy-path-gf2"
+   "gf2-rows-not-at-start-of-matrix"
+   "gf2-rejected-row-does-not-pollute-system"
+   "gf2-singular-system-is-not-infeasible"
+   "gf2-inconsistent-system-is-infeasible"
+   "gf2-key-variable-outside-bounds-is-infeasible"
 
    #CliqueMerging
    "clique-merging-basic"

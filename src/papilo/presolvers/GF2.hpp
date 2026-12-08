@@ -37,7 +37,8 @@ namespace papilo
 
 const static int DEFAULT_GF2_LIMIT = 1000;
 
-/// presolver to fix continuous variables whose bounds are very close
+/// presolver that solves systems of parity (XOR) equations over GF(2) and
+/// fixes the participating variables if the solution is unique
 template <typename REAL>
 class GF2 final : public PresolveMethod<REAL>
 {
@@ -116,68 +117,67 @@ positive_modulo( i_t i, i_t n )
    return ( i % n + n ) % n;
 }
 
+enum class GF2SolveResult
+{
+   kUnique,     // the system has exactly one solution, stored in x
+   kSingular,   // the system is consistent but has several solutions
+   kInconsistent // the system has no solution
+};
+
 // this is kind-of a stopgap implementation (as in practice MIPLIB2017 only
 // contains a couple of GF2 problems and they're small) but cuDSS could be used
 // for this since A is likely to be sparse and low-bandwidth (i think?) unlikely
 // to occur in real-world problems however. doubt it'd be worth the effort
-// trashes A and b, return true if solved
-static inline bool
+// trashes A and b
+static inline GF2SolveResult
 gf2_solve( std::vector<std::vector<int>>& A, std::vector<int>& b,
            std::vector<int>& x )
 {
-   int i, j, k;
-   const int N = A.size();
-   for( i = 0; i < N; i++ )
+   const int N = static_cast<int>( A.size() );
+   int rank = 0;
+   for( int col = 0; col < N; ++col )
    {
-      // Find pivot
       int pivot = -1;
-      for( j = i; j < N; j++ )
+      for( int row = rank; row < N; ++row )
       {
-         if( A[j][i] )
+         if( A[row][col] )
          {
-            pivot = j;
+            pivot = row;
             break;
          }
       }
+      // no pivot: the column is free, the system is rank deficient
       if( pivot == -1 )
-         return false; // No solution
+         continue;
 
-      // Swap current row with pivot row if needed
-      if( pivot != i )
-      {
-         for( k = 0; k < N; k++ )
-         {
-            const int temp = A[i][k];
-            A[i][k] = A[pivot][k];
-            A[pivot][k] = temp;
-         }
-         const int temp = b[i];
-         b[i] = b[pivot];
-         b[pivot] = temp;
-      }
+      std::swap( A[rank], A[pivot] );
+      std::swap( b[rank], b[pivot] );
 
-      // Eliminate downwards
-      for( j = i + 1; j < N; j++ )
+      // eliminate the column in all other rows (Gauss-Jordan)
+      for( int row = 0; row < N; ++row )
       {
-         if( A[j][i] )
+         if( row != rank && A[row][col] )
          {
-            for( k = i; k < N; k++ )
-               A[j][k] ^= A[i][k];
-            b[j] ^= b[i];
+            for( int k = col; k < N; ++k )
+               A[row][k] ^= A[rank][k];
+            b[row] ^= b[rank];
          }
       }
+      ++rank;
    }
 
-   // Back-substitution
-   for( i = N - 1; i >= 0; i-- )
-   {
+   // rows rank..N-1 are zero now; a nonzero right hand side means 0 = 1
+   for( int row = rank; row < N; ++row )
+      if( b[row] )
+         return GF2SolveResult::kInconsistent;
+
+   if( rank < N )
+      return GF2SolveResult::kSingular;
+
+   // full rank: A is the identity matrix
+   for( int i = 0; i < N; ++i )
       x[i] = b[i];
-      for( j = i + 1; j < N; j++ )
-         x[i] ^= ( A[i][j] & x[j] );
-      if( !A[i][i] && x[i] )
-         return false; // No solution
-   }
-   return true; // Success
+   return GF2SolveResult::kUnique;
 }
 
 template <typename REAL>
@@ -229,18 +229,22 @@ GF2<REAL>::check_variables_and_coeff_in_constraint(
 
          key_var_idx = var_idx;
          key_var_coeff = coeff;
-         gf2_key_vars.insert( { var_idx, gf2_key_vars.size() } );
       }
       else
       {
          // Binary variable
          constraint_bin_vars.push_back( { var_idx, coeff } );
-         gf2_bin_vars.insert( { var_idx, gf2_bin_vars.size() } );
       }
    }
 
    if( key_var_idx == -1 )
       return false;
+
+   // the row is a GF2 row: only now register its variables
+   gf2_key_vars.insert( { static_cast<size_t>( key_var_idx ),
+                          gf2_key_vars.size() } );
+   for( const auto& bin : constraint_bin_vars )
+      gf2_bin_vars.insert( { bin.first, gf2_bin_vars.size() } );
    return true;
 }
 
@@ -276,7 +280,9 @@ GF2<REAL>::execute( const Problem<REAL>& problem,
       REAL rhs = num.round( lhs_values[cstr_idx] );
 
       // Check if this is an equality constraint
-      if( !problem.getRowFlags()[cstr_idx].test( RowFlag::kEquation ) )
+      if( problem.getRowFlags()[cstr_idx].test( RowFlag::kRedundant ) ||
+          !problem.getRowFlags()[cstr_idx].test( RowFlag::kEquation ) ||
+          !num.isIntegral( lhs_values[cstr_idx] ) )
          continue;
 
       // Only accept 0, 1, -1 as rhs
@@ -309,6 +315,11 @@ GF2<REAL>::execute( const Problem<REAL>& problem,
        gf2_bin_vars.size() != gf2_constraints.size() )
       return PresolveStatus::kUnchanged;
 
+   // a variable must not be a key variable and a binary variable at once
+   for( const auto& key : gf2_key_vars )
+      if( gf2_bin_vars.count( key.first ) != 0 )
+         return PresolveStatus::kUnchanged;
+
    // Create inverse mappings
    std::unordered_map<size_t, size_t> gf2_bin_vars_invmap;
    for( const auto& bin : gf2_bin_vars )
@@ -319,20 +330,24 @@ GF2<REAL>::execute( const Problem<REAL>& problem,
    std::vector<std::vector<int>> A(
        gf2_constraints.size(), std::vector<int>( gf2_constraints.size(), 0 ) );
    std::vector<int> b( gf2_constraints.size() );
-   for( const auto& cons : gf2_constraints )
+   for( size_t i = 0; i < gf2_constraints.size(); ++i )
    {
+      const auto& cons = gf2_constraints[i];
       for( auto bin : cons.bin_vars )
-      {
-         A[cons.cstr_idx][gf2_bin_vars[bin.first]] = 1;
-      }
-      b[cons.cstr_idx] = cons.rhs;
+         A[i][gf2_bin_vars[bin.first]] = 1;
+      b[i] = static_cast<int>( cons.rhs );
    }
 
    std::vector<int> solution( gf2_constraints.size() );
-   const bool feasible = gf2_solve( A, b, solution );
-   if( !feasible )
+   switch( gf2_solve( A, b, solution ) )
    {
+   case GF2SolveResult::kInconsistent:
       return PresolveStatus::kInfeasible;
+   case GF2SolveResult::kSingular:
+      // the parity system does not determine the binaries uniquely
+      return PresolveStatus::kUnchanged;
+   case GF2SolveResult::kUnique:
+      break;
    }
 
    std::unordered_map<size_t, REAL> fixings;
@@ -351,7 +366,13 @@ GF2<REAL>::execute( const Problem<REAL>& problem,
       {
          lhs += fixings[bin.first] * bin.second;
       }
-      fixings[key_var_idx] = num.round( -lhs / key_var_coeff );
+      REAL value = num.round( -lhs / key_var_coeff );
+      if( ( !col_flags[key_var_idx].test( ColFlag::kLbInf ) &&
+            num.isLT( value, lower_bounds[key_var_idx] ) ) ||
+          ( !col_flags[key_var_idx].test( ColFlag::kUbInf ) &&
+            num.isGT( value, upper_bounds[key_var_idx] ) ) )
+         return PresolveStatus::kInfeasible;
+      fixings[key_var_idx] = value;
    }
 
    auto status = PresolveStatus::kUnchanged;
