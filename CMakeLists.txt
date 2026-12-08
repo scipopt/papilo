@@ -174,6 +174,9 @@ target_include_directories(papilo INTERFACE
    ${Quadmath_INCLUDE_DIRS}
    ${ROUNDINGSAT_INCLUDE_DIRS})
 
+# Boost's headers are needed wherever PaPILO is used, also if no Boost library was found.
+target_link_libraries(papilo INTERFACE Boost::boost)
+
 # Add the Boost dependencies that were found.
 if(PAPILO_HAVE_BOOST_IOSTREAMS)
    target_link_libraries(papilo INTERFACE Boost::iostreams)
