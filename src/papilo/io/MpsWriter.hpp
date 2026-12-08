@@ -83,6 +83,10 @@ struct MpsWriter
       fmt::print( out, "*NONZERO:      {}\n*\n*\n", consmatrix.getNnz() );
 
       fmt::print( out, "NAME          {}\n", prob.getName() );
+      // the objective is written in its original sense (see COLUMNS and RHS below), so a
+      // negated objective, i.e., a maximization problem, needs OBJSENSE MAX
+      if( prob.is_objective_negated() )
+         fmt::print( out, "OBJSENSE\n    MAX\n" );
       fmt::print( out, "ROWS\n" );
       fmt::print( out, " N  OBJ\n" );
       bool hasRangedRow = false;
@@ -168,8 +172,9 @@ struct MpsWriter
 
       if( obj.offset != 0 )
       {
+         // the RHS of the objective row is minus the objective constant, as MpsParser reads it
          if( obj.offset != REAL{ 0.0 } )
-            fmt::print( out, "    B         {:<9} {:}\n", "OBJ", prob.is_objective_negated() ? -obj.offset : obj.offset );
+            fmt::print( out, "    B         {:<9} {:}\n", "OBJ", prob.is_objective_negated() ? obj.offset : -obj.offset );
       }
 
       for( int i = 0; i < consmatrix.getNRows(); ++i )
