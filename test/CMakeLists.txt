@@ -255,6 +255,10 @@ set(unit_tests
    "gf2-singular-system-is-not-infeasible"
    "gf2-inconsistent-system-is-infeasible"
    "gf2-key-variable-outside-bounds-is-infeasible"
+   "gf2-overdetermined-system"
+   "gf2-underdetermined-system-partial-fixing"
+   "gf2-key-variable-with-conflicting-values-is-infeasible"
+   "gf2-arbitrary-integral-rhs"
 
    #CliqueMerging
    "clique-merging-basic"

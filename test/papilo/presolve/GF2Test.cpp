@@ -217,3 +217,96 @@ TEST_CASE( "gf2-key-variable-outside-bounds-is-infeasible", "[presolve]" )
 
    REQUIRE( runGF2( problem, reductions ) == PresolveStatus::kInfeasible );
 }
+
+TEST_CASE( "gf2-overdetermined-system", "[presolve]" )
+{
+   // three parity constraints on two binaries (full column rank):
+   //    x          - 2 z1 = 1   ->  x = 1
+   //        y      - 2 z2 = 0   ->  y = 0
+   //    x + y      - 2 z3 = 1   ->  x xor y = 1 (implied)
+   GF2TestProblem p;
+   p.lb = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+   p.ub = { 1.0, 1.0, 10.0, 10.0, 10.0 };
+   p.integral = { 1, 1, 1, 1, 1 };
+   p.lhs = { 1.0, 0.0, 1.0 };
+   p.rhs = { 1.0, 0.0, 1.0 };
+   p.entries = { { 0, 0, 1.0 }, { 0, 2, -2.0 }, { 1, 1, 1.0 },
+                 { 1, 3, -2.0 }, { 2, 0, 1.0 }, { 2, 1, 1.0 },
+                 { 2, 4, -2.0 } };
+   Problem<double> problem = buildGF2Problem( p );
+   Reductions<double> reductions{};
+
+   REQUIRE( runGF2( problem, reductions ) == PresolveStatus::kReduced );
+
+   auto fixings = collectFixings( reductions );
+   REQUIRE( fixings.size() == 5 );
+   REQUIRE( fixings[0] == 1.0 );
+   REQUIRE( fixings[1] == 0.0 );
+   REQUIRE( fixings[2] == 0.0 );
+   REQUIRE( fixings[3] == 0.0 );
+   REQUIRE( fixings[4] == 0.0 );
+}
+
+TEST_CASE( "gf2-underdetermined-system-partial-fixing", "[presolve]" )
+{
+   // two parity constraints on three binaries:
+   //    x + y + w - 2 z1 = 1
+   //        y + w - 2 z2 = 0
+   // the sum gives x = 1; y and w are free (y = w), so z1 and z2 stay open
+   GF2TestProblem p;
+   p.lb = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+   p.ub = { 1.0, 1.0, 1.0, 10.0, 10.0 };
+   p.integral = { 1, 1, 1, 1, 1 };
+   p.lhs = { 1.0, 0.0 };
+   p.rhs = { 1.0, 0.0 };
+   p.entries = { { 0, 0, 1.0 }, { 0, 1, 1.0 }, { 0, 2, 1.0 },
+                 { 0, 3, -2.0 }, { 1, 1, 1.0 }, { 1, 2, 1.0 },
+                 { 1, 4, -2.0 } };
+   Problem<double> problem = buildGF2Problem( p );
+   Reductions<double> reductions{};
+
+   REQUIRE( runGF2( problem, reductions ) == PresolveStatus::kReduced );
+
+   auto fixings = collectFixings( reductions );
+   REQUIRE( fixings.size() == 1 );
+   REQUIRE( fixings[0] == 1.0 );
+}
+
+TEST_CASE( "gf2-key-variable-with-conflicting-values-is-infeasible",
+           "[presolve]" )
+{
+   // x - 2 z = 1 gives x = 1, z = 0; y - 2 z = -1 gives y = 1, z = 1
+   GF2TestProblem p;
+   p.lb = { 0.0, 0.0, 0.0 };
+   p.ub = { 1.0, 1.0, 10.0 };
+   p.integral = { 1, 1, 1 };
+   p.lhs = { 1.0, -1.0 };
+   p.rhs = { 1.0, -1.0 };
+   p.entries = { { 0, 0, 1.0 }, { 0, 2, -2.0 }, { 1, 1, 1.0 },
+                 { 1, 2, -2.0 } };
+   Problem<double> problem = buildGF2Problem( p );
+   Reductions<double> reductions{};
+
+   REQUIRE( runGF2( problem, reductions ) == PresolveStatus::kInfeasible );
+}
+
+TEST_CASE( "gf2-arbitrary-integral-rhs", "[presolve]" )
+{
+   // x + 2 z = 3  ->  x = 1, z = 1
+   GF2TestProblem p;
+   p.lb = { 0.0, 0.0 };
+   p.ub = { 1.0, 10.0 };
+   p.integral = { 1, 1 };
+   p.lhs = { 3.0 };
+   p.rhs = { 3.0 };
+   p.entries = { { 0, 0, 1.0 }, { 0, 1, 2.0 } };
+   Problem<double> problem = buildGF2Problem( p );
+   Reductions<double> reductions{};
+
+   REQUIRE( runGF2( problem, reductions ) == PresolveStatus::kReduced );
+
+   auto fixings = collectFixings( reductions );
+   REQUIRE( fixings.size() == 2 );
+   REQUIRE( fixings[0] == 1.0 );
+   REQUIRE( fixings[1] == 1.0 );
+}
