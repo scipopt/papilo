@@ -515,6 +515,10 @@ Postsolve<REAL>::copy_from_reduced_to_original(
                 reducedSolution.rowBasisStatus[k];
       }
    }
+   else
+      // a basis is postsolved only together with the dual solution: the basis
+      // vectors are not sized, so do not write into them
+      originalSolution.basisAvailabe = false;
 }
 
 template <typename REAL>

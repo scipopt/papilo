@@ -140,6 +140,7 @@ set(unit_tests
    "dual-fix-dual-substitution-unbounded-variables"
    "dual-fix-dual-substitution-equation"
    "dual-fix-infinity"
+   "dual-fix-infinity-postsolve-primal-with-basis-flag"
 
    # Fix Continuous
    "happy-path-presolve-fix-continuous"

@@ -113,6 +113,7 @@ Fixed bugs
 - ParallelColDetection: merged column is only integral if both columns are integral and postsolve handles integer columns merged into continuous columns (#93)
 - Postsolve: derive basis status of substituted column from basis status of corresponding row instead of restored column value to enable dual postsolving
 - MpsWriter: write minus the objective constant as the right-hand side of the objective row and OBJSENSE MAX for a negated objective so that a written problem is read back with the same objective constant and sense
+- Postsolve: ignore the basis flag of the original solution if only the primal solution is postsolved, since the basis vectors are not sized then, to avoid writing out of bounds when a column fixed at an infinite bound is restored
 
 @section RN302 PaPILO 3.0.2
 
