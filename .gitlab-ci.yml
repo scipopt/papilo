@@ -161,6 +161,7 @@ highs-setup:
   stage: test
   script:
     - apt-get install -y clang clang-tools
+    - $(dirname $(gcc -print-prog-name=cc1))/install-tools/mkheaders
     - mkdir -p ${BUILD_DIR}/${CI_JOB_NAME}
     - mkdir -p ${BUILD_DIR}/${CI_JOB_NAME}/build
     - cd ${BUILD_DIR}/${CI_JOB_NAME}/build
