@@ -27,6 +27,7 @@
 #include "papilo/core/PresolveMethod.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemBuilder.hpp"
+#include "papilo/core/postsolve/Postsolve.hpp"
 
 using namespace papilo;
 
@@ -367,6 +368,32 @@ int cause = -1;
 
    REQUIRE( reductions.getTransactions()[0].start == 0 );
    REQUIRE( reductions.getTransactions()[0].end == 9 );
+}
+
+TEST_CASE( "dual-fix-infinity-postsolve-primal-with-basis-flag", "[presolve]" )
+{
+   // x is fixed at minus infinity, which makes its three rows redundant, and
+   // postsolve sets x = min( 5, 8 - y, -4 - z, 6 + 2y + z ) = -9 for y = z = -5.
+   // Only the primal solution is postsolved, so the basis vectors are not sized
+   // and the basis flags set by the caller have to be ignored.
+   Num<double> num{};
+   Message msg{};
+   Problem<double> problem = setupMatrixForDualFixInfinity();
+   PostsolveStorage<double> storage{ problem, num, PresolveOptions{} };
+   storage.storeFixedInfCol( 0, -1, 5.0, false, problem );
+
+   Solution<double> reduced_solution{ Vec<double>{ 0, -5, -5 } };
+   reduced_solution.basisAvailabe = true;
+   Solution<double> original_solution{};
+   original_solution.basisAvailabe = true;
+   Postsolve<double> postsolve{ msg, num };
+   auto status = postsolve.undo( reduced_solution, original_solution, storage );
+   REQUIRE( ( status == PostsolveStatus::kOk ) );
+   REQUIRE( !original_solution.basisAvailabe );
+   REQUIRE( original_solution.primal.size() == 3 );
+   REQUIRE( original_solution.primal[0] == Catch::Approx( -9 ) );
+   REQUIRE( original_solution.primal[1] == -5 );
+   REQUIRE( original_solution.primal[2] == -5 );
 }
 
 Problem<double>
