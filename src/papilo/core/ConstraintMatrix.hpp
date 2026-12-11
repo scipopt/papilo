@@ -555,6 +555,23 @@ class ConstraintMatrix
               Vec<int>& singletonRows, Vec<int>& singletonCols,
               Vec<int>& emptyCols, int presolveround );
 
+   /// makes the storage of the given rows (or of the given columns if
+   /// transposed is set), sorted by index, have at least the given free
+   /// space: by shifting other rows, moving at most maxshift nonzeros for
+   /// each row, or else by reallocating the storage
+   void
+   reserveSpace( const Vec<int>& indices, const Vec<int>& space, int maxshift,
+                 bool transposed )
+   {
+      if( indices.empty() )
+         return;
+      SparseStorage<REAL>& storage =
+          transposed ? cons_matrix_transp : cons_matrix;
+      if( !storage.shiftRows( indices.data(), (int)indices.size(), maxshift,
+                              space ) )
+         storage.reallocate( indices.data(), (int)indices.size(), space );
+   }
+
    bool
    change_coefficient( const Num<REAL>& num, int row, int col, REAL val,
        const VariableDomains<REAL>& domains, Vec<int>& indbuffer,
