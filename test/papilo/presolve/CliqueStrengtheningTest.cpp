@@ -26,6 +26,7 @@
 #include "papilo/core/PresolveMethod.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemBuilder.hpp"
+#include "papilo/misc/ConflictGraph.hpp"
 #include "papilo/external/catch/catch_amalgamated.hpp"
 
 #include <map>
@@ -515,4 +516,109 @@ TEST_CASE( "clique-strengthening-greedy-adds-one-of-nonadjacent", "[presolve]" )
    for( int j = 0; j < 15; ++j )
       lockedcols.insert( j );
    REQUIRE( result.lockedcols == lockedcols );
+}
+
+TEST_CASE( "conflict-graph-extends-clique", "[presolve]" )
+{
+   // literals 0, ..., 3 for x0, ..., x3 and 4, ..., 7 for 1 - x0, ..., 1 - x3;
+   // the cliques {0, 1, 2}, {0, 2, 3}, {1, 3} and {0, 5}: 2 and 3 conflict
+   // with 0 and 1 and with each other, so they extend the clique {0, 1}
+   ConflictGraph graph( 4 );
+   const int a[] = { 0, 1, 2 };
+   const int b[] = { 2, 3 };
+   const int c[] = { 1, 3 };
+   const int d[] = { 5 };
+   graph.addClique( a, 3 );
+   graph.addClique( b, 2, 0 );
+   graph.addClique( c, 2 );
+   graph.addClique( d, 1, 0 );
+   REQUIRE( graph.getNCliques() == 4 );
+   REQUIRE( graph.getSize() == 10 );
+
+   std::int64_t work = 0;
+   graph.build( work );
+   REQUIRE( work == 20 );
+   REQUIRE( graph.getNCliquesOf( 0 ) == 3 );
+   REQUIRE( graph.getDegree( 0 ) == 5 );
+   REQUIRE( graph.getDegree( 1 ) == 3 );
+   REQUIRE( graph.getDegree( 2 ) == 4 );
+   REQUIRE( graph.getDegree( 7 ) == 0 );
+   REQUIRE( graph.shareClique( 0, 3 ) );
+   REQUIRE( graph.shareClique( 0, 5 ) );
+   REQUIRE( !graph.shareClique( 2, 5 ) );
+   REQUIRE( graph.complement( 1 ) == 5 );
+   REQUIRE( graph.complement( 5 ) == 1 );
+
+   const int clique[] = { 0, 1 };
+   Vec<int> newlits;
+   graph.extendClique( clique, 2, 10, newlits, work );
+   REQUIRE( newlits == Vec<int>{ 2, 3 } );
+
+   // with one candidate allowed, only the one of largest degree
+   graph.extendClique( clique, 2, 1, newlits, work );
+   REQUIRE( newlits == Vec<int>{ 2 } );
+
+   // 1 conflicts with 0 and 2 in {0, 1, 2} and with 3 in {1, 3}
+   const int other[] = { 0, 2, 3 };
+   graph.extendClique( other, 3, 10, newlits, work );
+   REQUIRE( newlits == Vec<int>{ 1 } );
+
+   // no literal conflicts with both 0 and 5
+   const int last[] = { 0, 5 };
+   graph.extendClique( last, 2, 10, newlits, work );
+   REQUIRE( newlits.empty() );
+}
+
+TEST_CASE( "conflict-graph-greedy-skips-nonadjacent", "[presolve]" )
+{
+   // 2 and 3 both conflict with 0 and 1 but not with each other, and have
+   // the same degree, so the clique {0, 1} is extended by 2 only
+   ConflictGraph graph( 4 );
+   const int a[] = { 0, 1, 2 };
+   const int b[] = { 0, 1, 3 };
+   graph.addClique( a, 3 );
+   graph.addClique( b, 3 );
+   std::int64_t work = 0;
+   graph.build( work );
+
+   const int clique[] = { 0, 1 };
+   Vec<int> newlits;
+   graph.extendClique( clique, 2, 10, newlits, work );
+   REQUIRE( newlits == Vec<int>{ 2 } );
+}
+
+TEST_CASE( "clique-rows-contained", "[presolve]" )
+{
+   // the clique rows {0, 1, 2}, {1, 0} and {3, 2}: the clique of the first
+   // and literal 3 contains the other two
+   CliqueRows cliquerows;
+   const int a[] = { 2, 0, 1 };
+   const int b[] = { 1, 0 };
+   const int c[] = { 3, 2 };
+   cliquerows.add( 10, true, a, 3 );
+   cliquerows.add( 11, false, b, 2 );
+   cliquerows.add( 12, true, c, 2 );
+   REQUIRE( cliquerows.getNRows() == 3 );
+   REQUIRE( cliquerows.getRow( 1 ) == 11 );
+   REQUIRE( !cliquerows.isRhs( 1 ) );
+   REQUIRE( cliquerows.getSize( 0 ) == 3 );
+   REQUIRE( Vec<int>( cliquerows.getLiterals( 0 ),
+                      cliquerows.getLiterals( 0 ) + 3 ) ==
+            Vec<int>{ 0, 1, 2 } );
+
+   std::int64_t work = 0;
+   cliquerows.build( 8, work );
+   REQUIRE( work == 14 );
+   REQUIRE( cliquerows.getOrder() == Vec<int>{ 0, 1, 2 } );
+
+   Vec<int> contained;
+   cliquerows.setHandled( 0 );
+   cliquerows.findContained( 0, {}, contained, work );
+   REQUIRE( contained == Vec<int>{ 1 } );
+   REQUIRE( cliquerows.isHandled( 1 ) );
+   REQUIRE( !cliquerows.isHandled( 2 ) );
+
+   cliquerows.findContained( 0, { 3 }, contained, work );
+   REQUIRE( contained == Vec<int>{ 2 } );
+   REQUIRE( cliquerows.isHandled( 2 ) );
 }

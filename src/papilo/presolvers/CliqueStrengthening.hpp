@@ -30,6 +30,7 @@
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemUpdate.hpp"
 #include "papilo/external/pdqsort/pdqsort.h"
+#include "papilo/misc/ConflictGraph.hpp"
 #include "papilo/misc/Vec.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -37,6 +38,232 @@
 
 namespace papilo
 {
+
+/**
+ * The clique rows of a problem for CliqueStrengthening: the one-sided rows on
+ * binary columns that are equivalent to the sum of their literals being at
+ * most one, with their literals, numbered as in ConflictGraph, in increasing
+ * order. It finds the clique rows that a clique contains, and does not depend
+ * on the number type.
+ */
+class CliqueRows
+{
+ public:
+   /// adds a clique row: the given row of the problem, whose right-hand side
+   /// is finite if rhs is set and else its left-hand side, with the literals
+   /// rowlits[0], ..., rowlits[n - 1]; not after build()
+   void
+   add( int row, bool rhs, const int* rowlits, int n );
+
+   /// the number of clique rows
+   int
+   getNRows() const
+   {
+      return (int)rows.size();
+   }
+
+   /// the row of the problem of clique row r
+   int
+   getRow( int r ) const
+   {
+      return rows[r];
+   }
+
+   /// whether clique row r has a finite right-hand side, else a finite
+   /// left-hand side
+   bool
+   isRhs( int r ) const
+   {
+      return isrhs[r] != 0;
+   }
+
+   /// the number of literals of clique row r
+   int
+   getSize( int r ) const
+   {
+      return start[r + 1] - start[r];
+   }
+
+   /// the literals of clique row r, in increasing order
+   const int*
+   getLiterals( int r ) const
+   {
+      return lits.data() + start[r];
+   }
+
+   /// prepares findContained() for literals below nliterals; to be called
+   /// once, after the last clique row is added
+   void
+   build( int nliterals, std::int64_t& work );
+
+   /// the clique rows from the longest to the shortest
+   Vec<int>
+   getOrder() const;
+
+   /// whether clique row r was handled or found to be contained; after
+   /// build()
+   bool
+   isHandled( int r ) const
+   {
+      return handled[r] != 0;
+   }
+
+   void
+   setHandled( int r )
+   {
+      handled[r] = 1;
+   }
+
+   /// writes to contained the clique rows not handled yet that the clique
+   /// of the literals of clique row r and the literals newlits contains, and
+   /// marks them handled; after build()
+   void
+   findContained( int r, const Vec<int>& newlits, Vec<int>& contained,
+                  std::int64_t& work );
+
+ private:
+   Vec<int> rows;
+   Vec<uint8_t> isrhs;
+   /// the literals of clique row r are lits[start[r]], ...,
+   /// lits[start[r + 1] - 1]
+   Vec<int> start{ 0 };
+   Vec<int> lits;
+   Vec<uint8_t> handled;
+
+   /// each clique row is listed under one of its literals, the one in the
+   /// fewest clique rows: a clique row is contained in a clique only if this
+   /// literal is. The clique rows listed under literal l are litrows[k] for
+   /// lrstart[l] <= k < lrend[l]; findContained() removes the rows handled
+   /// from these lists when it meets them
+   Vec<int> lrstart;
+   Vec<int> lrend;
+   Vec<int> litrows;
+
+   /// marks of the literals of the clique of findContained()
+   Vec<int> inclique;
+   int cliquestamp = 0;
+
+   /// the part of findContained() for the rows listed under a literal
+   void
+   checkRows( int literal, int cliquesize, Vec<int>& contained,
+              std::int64_t& work );
+};
+
+inline void
+CliqueRows::add( int row, bool rhs, const int* rowlits, int n )
+{
+   rows.push_back( row );
+   isrhs.push_back( rhs ? 1 : 0 );
+   lits.insert( lits.end(), rowlits, rowlits + n );
+   std::sort( lits.begin() + start.back(), lits.end() );
+   start.push_back( (int)lits.size() );
+}
+
+inline void
+CliqueRows::build( int nliterals, std::int64_t& work )
+{
+   const int nrows = getNRows();
+   Vec<int> keyliteral( nrows );
+   lrstart.assign( nliterals + 1, 0 );
+   {
+      Vec<int> nrowsof( nliterals, 0 );
+      for( int literal : lits )
+         ++nrowsof[literal];
+      for( int r = 0; r < nrows; ++r )
+      {
+         int key = lits[start[r]];
+         for( int q = start[r] + 1; q < start[r + 1]; ++q )
+            if( nrowsof[lits[q]] < nrowsof[key] )
+               key = lits[q];
+         keyliteral[r] = key;
+         ++lrstart[key + 1];
+      }
+   }
+   for( int l = 0; l < nliterals; ++l )
+      lrstart[l + 1] += lrstart[l];
+   lrend.assign( lrstart.begin() + 1, lrstart.end() );
+   litrows.resize( nrows );
+   Vec<int> fill( lrstart.begin(), lrstart.end() - 1 );
+   for( int r = 0; r < nrows; ++r )
+      litrows[fill[keyliteral[r]]++] = r;
+   work += 2 * (std::int64_t)lits.size();
+
+   handled.assign( nrows, 0 );
+   inclique.assign( nliterals, 0 );
+}
+
+inline Vec<int>
+CliqueRows::getOrder() const
+{
+   Vec<int> order( getNRows() );
+   for( int r = 0; r < getNRows(); ++r )
+      order[r] = r;
+   pdqsort( order.begin(), order.end(),
+            [&]( int a, int b )
+            {
+               const int la = getSize( a );
+               const int lb = getSize( b );
+               return la > lb || ( la == lb && a < b );
+            } );
+   return order;
+}
+
+inline void
+CliqueRows::checkRows( int literal, int cliquesize, Vec<int>& contained,
+                       std::int64_t& work )
+{
+   for( int p = lrstart[literal]; p < lrend[literal]; )
+   {
+      const int r2 = litrows[p];
+      ++work;
+      if( handled[r2] )
+      {
+         litrows[p] = litrows[--lrend[literal]];
+         continue;
+      }
+      ++p;
+      if( getSize( r2 ) > cliquesize )
+         continue;
+      bool iscontained = true;
+      for( int q = start[r2]; q < start[r2 + 1]; ++q )
+      {
+         ++work;
+         if( inclique[lits[q]] != cliquestamp )
+         {
+            iscontained = false;
+            break;
+         }
+      }
+      if( iscontained )
+      {
+         handled[r2] = 1;
+         contained.push_back( r2 );
+      }
+   }
+}
+
+inline void
+CliqueRows::findContained( int r, const Vec<int>& newlits,
+                           Vec<int>& contained, std::int64_t& work )
+{
+   if( cliquestamp == std::numeric_limits<int>::max() )
+   {
+      std::fill( inclique.begin(), inclique.end(), 0 );
+      cliquestamp = 0;
+   }
+   ++cliquestamp;
+   for( int q = start[r]; q < start[r + 1]; ++q )
+      inclique[lits[q]] = cliquestamp;
+   for( int a : newlits )
+      inclique[a] = cliquestamp;
+
+   contained.clear();
+   const int cliquesize = getSize( r ) + (int)newlits.size();
+   for( int q = start[r]; q < start[r + 1]; ++q )
+      checkRows( lits[q], cliquesize, contained, work );
+   for( int a : newlits )
+      checkRows( a, cliquesize, contained, work );
+}
 
 /**
  * Clique strengthening extends the clique rows of a problem, that is, the rows
@@ -59,12 +286,14 @@ namespace papilo
  * x1 + x2 + x4 - x5 <= 0 for the clique {x1, x2, x4, 1 - x5}, and the clique
  * rows that the extended clique contains are marked redundant. The rows are
  * handled from the largest to the smallest, so that a clique row that another
- * clique row contains is removed without being extended. The conflicts of the
- * candidates are found by marking the neighbours of a literal, by merging the
- * lists of cliques of two literals, by checking that the cliques of a candidate
- * contain the literals of the row, or by the adjacency among the candidates as
- * bitsets, whichever is estimated to be cheapest, and the work of a call is
- * limited.
+ * clique row contains is removed without being extended. The work of a call
+ * is limited.
+ *
+ * The parts that do not depend on the number type are in classes of their
+ * own: the conflict graph and the greedy extension in ConflictGraph, the
+ * clique rows and the search for the clique rows that a clique contains in
+ * CliqueRows. This class finds the cliques of the rows and writes the
+ * reductions.
  *
  * Each extended row and the rows it removes form a transaction of their own,
  * which is valid without the others. It locks the bounds of the columns of the
@@ -91,8 +320,6 @@ class CliqueStrengthening : public PresolveMethod<REAL>
    std::int64_t maxwork = 5000000000;
    /// maximal number of calls
    int maxcalls = 1;
-   /// maximal number of candidates left for the greedy extension by bitsets
-   static constexpr std::int64_t maxbitsetcandidates = 4096;
    int ncalls = 0;
 
    /// statistics of the last call
@@ -188,6 +415,26 @@ class CliqueStrengthening : public PresolveMethod<REAL>
                 const REAL& bound, bool binaryonly, Vec<Term>& terms,
                 REAL& capacity ) const;
 
+   /// adds the clique rows of the problem to cliquerows
+   void
+   findCliqueRows( const Problem<REAL>& problem, const Num<REAL>& num,
+                   CliqueRows& cliquerows, std::int64_t& work ) const;
+
+   /// adds the cliques of the row sides to the conflict graph, until it has
+   /// more than maxgraphsize literals
+   void
+   buildConflictGraph( const Problem<REAL>& problem, const Num<REAL>& num,
+                       ConflictGraph& graph, std::int64_t& work ) const;
+
+   /// adds the transaction that replaces clique row r by the clique of its
+   /// literals and the literals newlits, unless newlits is empty, and that
+   /// marks the clique rows contained redundant; coefficient is working
+   /// storage with an entry for each column
+   void
+   addTransaction( const Problem<REAL>& problem, const CliqueRows& cliquerows,
+                   int r, const Vec<int>& newlits, const Vec<int>& contained,
+                   Vec<REAL>& coefficient, Reductions<REAL>& reductions ) const;
+
    static bool
    isBinary( const Problem<REAL>& problem, int col )
    {
@@ -268,187 +515,36 @@ CliqueStrengthening<REAL>::getKnapsack( const Problem<REAL>& problem, int row,
 }
 
 template <typename REAL>
-PresolveStatus
-CliqueStrengthening<REAL>::execute( const Problem<REAL>& problem,
-                                    const ProblemUpdate<REAL>& problemUpdate,
-                                    const Num<REAL>& num,
-                                    Reductions<REAL>& reductions,
-                                    const Timer& timer,
-                                    int& reason_of_infeasibility )
+void
+CliqueStrengthening<REAL>::findCliqueRows( const Problem<REAL>& problem,
+                                           const Num<REAL>& num,
+                                           CliqueRows& cliquerows,
+                                           std::int64_t& work ) const
 {
-   const PresolveOptions& options = problemUpdate.getPresolveOptions();
-
-   nextended = 0;
-   nremoved = 0;
-
-   // the changed rows would need a proof of their derivation
-   if( options.verification_with_VeriPB )
-      return PresolveStatus::kUnchanged;
-
-   if( ++ncalls >= maxcalls )
-      this->setEnabled( false );
-
    const ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix();
    const Vec<RowFlags>& rflags = matrix.getRowFlags();
    const Vec<REAL>& lhs = matrix.getLeftHandSides();
    const Vec<REAL>& rhs = matrix.getRightHandSides();
-   const int nrows = matrix.getNRows();
-   const int ncols = problem.getNCols();
-   const int nliterals = 2 * ncols;
-
-   auto complement = [ncols]( int literal )
-   { return literal < ncols ? literal + ncols : literal - ncols; };
-
-   std::int64_t work = 0;
-
-   // the cliques of the conflict graph
-   Vec<int> cliquestart{ 0 };
-   Vec<int> cliquelits;
+   const Vec<int>& rowsizes = matrix.getRowSizes();
    Vec<Term> terms;
+   Vec<int> lits;
    REAL capacity;
 
-   auto by_weight = []( const Term& a, const Term& b )
+   for( int row = 0; row < matrix.getNRows(); ++row )
    {
-      return a.weight < b.weight ||
-             ( a.weight == b.weight && a.literal < b.literal );
-   };
-
-   auto add_clique = [&]( int first, int last, int extra )
-   {
-      if( extra >= 0 )
-         cliquelits.push_back( extra );
-      for( int k = first; k < last; ++k )
-         cliquelits.push_back( terms[k].literal );
-      cliquestart.push_back( (int)cliquelits.size() );
-   };
-
-   bool graphfull = false;
-   for( int row = 0; row < nrows && !graphfull; ++row )
-   {
-      if( rflags[row].test( RowFlag::kRedundant ) ||
-          matrix.getRowSizes()[row] < 2 )
-         continue;
-
-      for( int side = 0; side < 2; ++side )
-      {
-         REAL mult;
-         REAL bound;
-         if( side == 0 )
-         {
-            if( rflags[row].test( RowFlag::kRhsInf ) )
-               continue;
-            mult = 1;
-            bound = rhs[row];
-         }
-         else
-         {
-            if( rflags[row].test( RowFlag::kLhsInf ) )
-               continue;
-            mult = -1;
-            bound = -lhs[row];
-         }
-
-         work += matrix.getRowSizes()[row];
-         if( !getKnapsack( problem, row, mult, bound, false, terms, capacity ) )
-            continue;
-
-         const int n = (int)terms.size();
-         if( n < 2 )
-            continue;
-
-         pdqsort( terms.begin(), terms.end(), by_weight );
-
-         if( !num.isFeasGT( terms[n - 1].weight + terms[n - 2].weight,
-                            capacity ) )
-            continue;
-
-         // the literals from first on conflict with each other
-         int first = n - 2;
-         while( first > 0 &&
-                num.isFeasGT( terms[first - 1].weight + terms[first].weight,
-                              capacity ) )
-            --first;
-         add_clique( first, n, -1 );
-
-         // each smaller literal conflicts with a suffix of these
-         for( int j = first - 1; j >= 0; --j )
-         {
-            if( !num.isFeasGT( terms[j].weight + terms[n - 1].weight,
-                               capacity ) )
-               break;
-            int lo = first;
-            int hi = n - 1;
-            while( lo < hi )
-            {
-               const int mid = ( lo + hi ) / 2;
-               if( num.isFeasGT( terms[j].weight + terms[mid].weight,
-                                 capacity ) )
-                  hi = mid;
-               else
-                  lo = mid + 1;
-            }
-            add_clique( lo, n, terms[j].literal );
-         }
-         work += n;
-
-         if( (std::int64_t)cliquelits.size() > maxgraphsize )
-         {
-            graphfull = true;
-            break;
-         }
-      }
-   }
-
-   const int ncliques = (int)cliquestart.size() - 1;
-   if( ncliques == 0 )
-      return PresolveStatus::kUnchanged;
-
-   // the cliques of each literal, in increasing order, and the degree of
-   // each literal counted with multiplicity
-   Vec<int> litstart( nliterals + 1, 0 );
-   for( int literal : cliquelits )
-      ++litstart[literal + 1];
-   for( int l = 0; l < nliterals; ++l )
-      litstart[l + 1] += litstart[l];
-   Vec<int> litcliques( cliquelits.size() );
-   Vec<std::int64_t> degree( nliterals, 0 );
-   {
-      Vec<int> fill( litstart.begin(), litstart.end() - 1 );
-      for( int c = 0; c < ncliques; ++c )
-      {
-         const int size = cliquestart[c + 1] - cliquestart[c];
-         for( int p = cliquestart[c]; p < cliquestart[c + 1]; ++p )
-         {
-            const int literal = cliquelits[p];
-            litcliques[fill[literal]++] = c;
-            degree[literal] += size - 1;
-         }
-      }
-   }
-   work += 2 * (std::int64_t)cliquelits.size();
-
-   // the clique rows: one-sided rows on binary variables that are
-   // equivalent to the sum of their literals being at most one
-   Vec<int> cliquerows;
-   Vec<int> crstart{ 0 };
-   Vec<int> crlits;
-   Vec<uint8_t> crisrhs;
-   for( int row = 0; row < nrows; ++row )
-   {
-      if( rflags[row].test( RowFlag::kRedundant ) ||
-          matrix.getRowSizes()[row] < 2 ||
+      if( rflags[row].test( RowFlag::kRedundant ) || rowsizes[row] < 2 ||
           rflags[row].test( RowFlag::kLhsInf ) ==
               rflags[row].test( RowFlag::kRhsInf ) )
          continue;
 
       const bool isrhs = !rflags[row].test( RowFlag::kRhsInf );
-      work += matrix.getRowSizes()[row];
+      work += rowsizes[row];
       if( !getKnapsack( problem, row, isrhs ? REAL{ 1 } : REAL{ -1 },
                         isrhs ? rhs[row] : -lhs[row], true, terms, capacity ) )
          continue;
 
       const int n = (int)terms.size();
-      if( n < 2 || n != matrix.getRowSizes()[row] )
+      if( n < 2 || n != rowsizes[row] )
          continue;
 
       // the two smallest weights must conflict and no weight may exceed
@@ -475,307 +571,225 @@ CliqueStrengthening<REAL>::execute( const Problem<REAL>& problem,
           !num.isFeasLE( maxweight, capacity ) )
          continue;
 
-      cliquerows.push_back( row );
-      crisrhs.push_back( isrhs ? 1 : 0 );
+      lits.clear();
       for( const Term& t : terms )
-         crlits.push_back( t.literal );
-      std::sort( crlits.begin() + crstart.back(), crlits.end() );
-      crstart.push_back( (int)crlits.size() );
+         lits.push_back( t.literal );
+      cliquerows.add( row, isrhs, lits.data(), n );
    }
+}
 
-   const int ncliquerows = (int)cliquerows.size();
-   if( ncliquerows == 0 )
-      return PresolveStatus::kUnchanged;
+template <typename REAL>
+void
+CliqueStrengthening<REAL>::buildConflictGraph( const Problem<REAL>& problem,
+                                               const Num<REAL>& num,
+                                               ConflictGraph& graph,
+                                               std::int64_t& work ) const
+{
+   const ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix();
+   const Vec<RowFlags>& rflags = matrix.getRowFlags();
+   const Vec<REAL>& lhs = matrix.getLeftHandSides();
+   const Vec<REAL>& rhs = matrix.getRightHandSides();
+   const Vec<int>& rowsizes = matrix.getRowSizes();
+   Vec<Term> terms;
+   Vec<int> lits;
+   REAL capacity;
 
-   // the clique rows by one of their literals, the one in the fewest clique
-   // rows: a clique row is contained in a clique only if this literal is;
-   // the rows handled are removed from these lists when they are met
-   Vec<int> keyliteral( ncliquerows );
-   Vec<int> lrstart( nliterals + 1, 0 );
+   auto by_weight = []( const Term& a, const Term& b )
    {
-      Vec<int> nrows( nliterals, 0 );
-      for( int literal : crlits )
-         ++nrows[literal];
-      for( int r = 0; r < ncliquerows; ++r )
-      {
-         int key = crlits[crstart[r]];
-         for( int q = crstart[r] + 1; q < crstart[r + 1]; ++q )
-            if( nrows[crlits[q]] < nrows[key] )
-               key = crlits[q];
-         keyliteral[r] = key;
-         ++lrstart[key + 1];
-      }
-   }
-   for( int l = 0; l < nliterals; ++l )
-      lrstart[l + 1] += lrstart[l];
-   Vec<int> lrend( lrstart.begin() + 1, lrstart.end() );
-   Vec<int> litrows( ncliquerows );
-   {
-      Vec<int> fill( lrstart.begin(), lrstart.end() - 1 );
-      for( int r = 0; r < ncliquerows; ++r )
-         litrows[fill[keyliteral[r]]++] = r;
-   }
-   work += 2 * (std::int64_t)crlits.size();
-
-   // stamps to mark literals and columns without clearing them
-   Vec<int> inclique( nliterals, 0 );
-   int cliquestamp = 0;
-   Vec<int> neighbour( nliterals, 0 );
-   int neighbourstamp = 0;
-   Vec<int> iscandidate( nliterals, 0 );
-   int candidatestamp = 0;
-   // the cliques with literals of the row being extended, and these literals
-   Vec<std::pair<int, int>> rowincliques;
-   Vec<int> touched( ncliques, 0 );
-   Vec<int> touchstart( ncliques, 0 );
-   int touchstamp = 0;
-
-   // starts a new marking of neighbours
-   auto next_neighbourstamp = [&]()
-   {
-      if( neighbourstamp == std::numeric_limits<int>::max() )
-      {
-         std::fill( neighbour.begin(), neighbour.end(), 0 );
-         neighbourstamp = 0;
-      }
-      ++neighbourstamp;
+      return a.weight < b.weight ||
+             ( a.weight == b.weight && a.literal < b.literal );
    };
 
-   auto num_cliques = [&]( int literal )
-   { return litstart[literal + 1] - litstart[literal]; };
-
-   auto share_clique = [&]( int a, int b )
+   for( int row = 0; row < matrix.getNRows(); ++row )
    {
-      int i = litstart[a];
-      int j = litstart[b];
-      const int iend = litstart[a + 1];
-      const int jend = litstart[b + 1];
-      while( i < iend && j < jend )
+      if( rflags[row].test( RowFlag::kRedundant ) || rowsizes[row] < 2 )
+         continue;
+
+      for( int side = 0; side < 2; ++side )
       {
-         if( litcliques[i] == litcliques[j] )
-            return true;
-         if( litcliques[i] < litcliques[j] )
-            ++i;
+         REAL mult;
+         REAL bound;
+         if( side == 0 )
+         {
+            if( rflags[row].test( RowFlag::kRhsInf ) )
+               continue;
+            mult = 1;
+            bound = rhs[row];
+         }
          else
-            ++j;
-      }
-      return false;
-   };
-
-   // the cost of keep_neighbours() for n candidates in candidatecliques
-   // cliques
-   auto neighbours_cost =
-       [&]( int a, std::int64_t n, std::int64_t candidatecliques )
-   {
-      return std::min( degree[a] + num_cliques( a ) + n,
-                       n * ( num_cliques( a ) + 1 ) + candidatecliques );
-   };
-
-   // keeps the candidates from position first on that conflict with literal
-   // a, either by marking the neighbours of a or by intersecting the clique
-   // lists, whichever is cheaper; candidatecliques is the number of cliques
-   // of these candidates, and the number of cliques of those kept is returned
-   auto keep_neighbours = [&]( Vec<int>& candidates, std::size_t first, int a,
-                               std::int64_t candidatecliques )
-   {
-      const std::int64_t n = (std::int64_t)( candidates.size() - first );
-      if( n == 0 )
-         return std::int64_t{ 0 };
-      const std::int64_t marking = degree[a] + num_cliques( a ) + n;
-      const std::int64_t merging =
-          n * ( num_cliques( a ) + 1 ) + candidatecliques;
-      const int abar = complement( a );
-      std::size_t keep = first;
-      std::int64_t keptcliques = 0;
-      if( marking <= merging )
-      {
-         work += marking;
-         next_neighbourstamp();
-         for( int k = litstart[a]; k < litstart[a + 1]; ++k )
          {
-            const int c = litcliques[k];
-            for( int p = cliquestart[c]; p < cliquestart[c + 1]; ++p )
-               neighbour[cliquelits[p]] = neighbourstamp;
+            if( rflags[row].test( RowFlag::kLhsInf ) )
+               continue;
+            mult = -1;
+            bound = -lhs[row];
          }
-         for( std::size_t k = first; k < candidates.size(); ++k )
+
+         work += rowsizes[row];
+         if( !getKnapsack( problem, row, mult, bound, false, terms, capacity ) )
+            continue;
+
+         const int n = (int)terms.size();
+         if( n < 2 )
+            continue;
+
+         pdqsort( terms.begin(), terms.end(), by_weight );
+
+         if( !num.isFeasGT( terms[n - 1].weight + terms[n - 2].weight,
+                            capacity ) )
+            continue;
+
+         lits.clear();
+         for( const Term& t : terms )
+            lits.push_back( t.literal );
+
+         // the literals from first on conflict with each other
+         int first = n - 2;
+         while( first > 0 &&
+                num.isFeasGT( terms[first - 1].weight + terms[first].weight,
+                              capacity ) )
+            --first;
+         graph.addClique( lits.data() + first, n - first );
+
+         // each smaller literal conflicts with a suffix of these
+         for( int j = first - 1; j >= 0; --j )
          {
-            const int v = candidates[k];
-            if( v != abar && neighbour[v] == neighbourstamp )
+            if( !num.isFeasGT( terms[j].weight + terms[n - 1].weight,
+                               capacity ) )
+               break;
+            int lo = first;
+            int hi = n - 1;
+            while( lo < hi )
             {
-               candidates[keep++] = v;
-               keptcliques += num_cliques( v );
+               const int mid = ( lo + hi ) / 2;
+               if( num.isFeasGT( terms[j].weight + terms[mid].weight,
+                                 capacity ) )
+                  hi = mid;
+               else
+                  lo = mid + 1;
             }
+            graph.addClique( lits.data() + lo, n - lo, lits[j] );
          }
+         work += n;
+
+         if( graph.getSize() > maxgraphsize )
+            return;
+      }
+   }
+}
+
+template <typename REAL>
+void
+CliqueStrengthening<REAL>::addTransaction(
+    const Problem<REAL>& problem, const CliqueRows& cliquerows, int r,
+    const Vec<int>& newlits, const Vec<int>& contained,
+    Vec<REAL>& coefficient, Reductions<REAL>& reductions ) const
+{
+   const ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix();
+   const int ncols = problem.getNCols();
+   const int row = cliquerows.getRow( r );
+   const int* clique = cliquerows.getLiterals( r );
+   const int size = cliquerows.getSize( r );
+
+   // the bounds of the columns of the extended clique must stay as they are
+   TransactionGuard<REAL> tg{ reductions };
+   if( !newlits.empty() )
+   {
+      for( int k = 0; k < size; ++k )
+         reductions.lockColBounds( clique[k] % ncols );
+      for( int a : newlits )
+         reductions.lockColBounds( a % ncols );
+   }
+   reductions.lockRow( row );
+   for( int r2 : contained )
+      reductions.lockRow( cliquerows.getRow( r2 ) );
+
+   if( !newlits.empty() )
+   {
+      const auto rowvec = matrix.getRowCoefficients( row );
+      for( int k = 0; k < rowvec.getLength(); ++k )
+         coefficient[rowvec.getIndices()[k]] = rowvec.getValues()[k];
+
+      // sum of x over the literals x minus sum of x over the literals
+      // 1 - x <= 1 - number of literals 1 - x, times the sign of the row
+      const REAL sign = cliquerows.isRhs( r ) ? 1 : -1;
+      int ncomplemented = 0;
+      auto change = [&]( int literal, bool inrow )
+      {
+         const bool positive = literal < ncols;
+         const int col = positive ? literal : literal - ncols;
+         const REAL target = positive ? sign : -sign;
+         if( !positive )
+            ++ncomplemented;
+         if( !inrow || coefficient[col] != target )
+            reductions.changeMatrixEntry( row, col, target );
+      };
+      for( int k = 0; k < size; ++k )
+         change( clique[k], true );
+      for( int a : newlits )
+         change( a, false );
+
+      if( cliquerows.isRhs( r ) )
+      {
+         const REAL newrhs = REAL( 1 - ncomplemented );
+         if( newrhs != matrix.getRightHandSides()[row] )
+            reductions.changeRowRHS( row, newrhs );
       }
       else
       {
-         work += merging;
-         for( std::size_t k = first; k < candidates.size(); ++k )
-         {
-            const int v = candidates[k];
-            if( v != abar && share_clique( v, a ) )
-            {
-               candidates[keep++] = v;
-               keptcliques += num_cliques( v );
-            }
-         }
+         const REAL newlhs = REAL( ncomplemented - 1 );
+         if( newlhs != matrix.getLeftHandSides()[row] )
+            reductions.changeRowLHS( row, newlhs );
       }
-      candidates.resize( keep );
-      return keptcliques;
-   };
+   }
 
-   // handle the clique rows from the longest to the shortest
-   Vec<int> order( ncliquerows );
-   for( int r = 0; r < ncliquerows; ++r )
-      order[r] = r;
-   pdqsort( order.begin(), order.end(),
-            [&]( int a, int b )
-            {
-               const int la = crstart[a + 1] - crstart[a];
-               const int lb = crstart[b + 1] - crstart[b];
-               return la > lb || ( la == lb && a < b );
-            } );
+   for( int r2 : contained )
+      reductions.markRowRedundant( cliquerows.getRow( r2 ) );
+}
 
-   // 0: not handled yet, 1: handled and kept, 2: contained in a kept row
-   Vec<uint8_t> status( ncliquerows, 0 );
-   Vec<int> candidates;
+template <typename REAL>
+PresolveStatus
+CliqueStrengthening<REAL>::execute( const Problem<REAL>& problem,
+                                    const ProblemUpdate<REAL>& problemUpdate,
+                                    const Num<REAL>& num,
+                                    Reductions<REAL>& reductions,
+                                    const Timer& timer,
+                                    int& reason_of_infeasibility )
+{
+   const PresolveOptions& options = problemUpdate.getPresolveOptions();
+
+   nextended = 0;
+   nremoved = 0;
+
+   // the changed rows would need a proof of their derivation
+   if( options.verification_with_VeriPB )
+      return PresolveStatus::kUnchanged;
+
+   if( ++ncalls >= maxcalls )
+      this->setEnabled( false );
+
+   const int ncols = problem.getNCols();
+   std::int64_t work = 0;
+
+   CliqueRows cliquerows;
+   findCliqueRows( problem, num, cliquerows, work );
+   if( cliquerows.getNRows() == 0 )
+      return PresolveStatus::kUnchanged;
+   cliquerows.build( 2 * ncols, work );
+
+   // each clique row gives a clique, so the graph has one
+   ConflictGraph graph( ncols );
+   buildConflictGraph( problem, num, graph, work );
+   graph.build( work );
+
+   // a transaction for each row, as each extension and its removed rows are
+   // valid without the others
+   const Vec<int> order = cliquerows.getOrder();
    Vec<int> newlits;
    Vec<int> contained;
    Vec<REAL> coefficient( ncols, 0 );
-   Vec<int> others;
    PresolveStatus result = PresolveStatus::kUnchanged;
 
-   // the number of cliques of the candidates from position first on
-   auto count_cliques = [&]( const Vec<int>& candidates, std::size_t first )
-   {
-      std::int64_t count = 0;
-      for( std::size_t k = first; k < candidates.size(); ++k )
-         count += num_cliques( candidates[k] );
-      work += (std::int64_t)( candidates.size() - first );
-      return count;
-   };
-
-   // keeps the candidates whose cliques together contain the given literals
-   auto keep_covering = [&]( Vec<int>& candidates, const int* lits, int nlits )
-   {
-      // the given literals in each of their cliques
-      rowincliques.clear();
-      for( int k = 0; k < nlits; ++k )
-         for( int p = litstart[lits[k]]; p < litstart[lits[k] + 1]; ++p )
-            rowincliques.emplace_back( litcliques[p], lits[k] );
-      work += 2 * (std::int64_t)rowincliques.size();
-      pdqsort( rowincliques.begin(), rowincliques.end() );
-      ++touchstamp;
-      for( int p = 0; p < (int)rowincliques.size(); ++p )
-      {
-         const int c = rowincliques[p].first;
-         if( touched[c] != touchstamp )
-         {
-            touched[c] = touchstamp;
-            touchstart[c] = p;
-         }
-      }
-
-      std::size_t keep = 0;
-      for( std::size_t k = 0; k < candidates.size(); ++k )
-      {
-         const int v = candidates[k];
-         next_neighbourstamp();
-         int covered = 0;
-         work += num_cliques( v );
-         for( int q = litstart[v]; q < litstart[v + 1] && covered < nlits; ++q )
-         {
-            const int c = litcliques[q];
-            if( touched[c] != touchstamp )
-               continue;
-            for( int p = touchstart[c];
-                 p < (int)rowincliques.size() && rowincliques[p].first == c;
-                 ++p )
-            {
-               ++work;
-               const int w = rowincliques[p].second;
-               if( neighbour[w] != neighbourstamp )
-               {
-                  neighbour[w] = neighbourstamp;
-                  ++covered;
-               }
-            }
-         }
-         if( covered == nlits )
-            candidates[keep++] = v;
-      }
-      candidates.resize( keep );
-   };
-
-   // the greedy extension by the candidates from position first on, in this
-   // order, by the adjacency among them as bitsets: two candidates are
-   // adjacent if they share a clique
-   Vec<std::pair<int, int>> candidateincliques;
-   Vec<std::uint64_t> adjacency;
-   Vec<std::uint64_t> bits;
-   auto greedy_bitsets = [&]( const Vec<int>& candidates, std::size_t first )
-   {
-      const int n = (int)( candidates.size() - first );
-      const int words = ( n + 63 ) / 64;
-
-      candidateincliques.clear();
-      for( int i = 0; i < n; ++i )
-      {
-         const int v = candidates[first + i];
-         for( int q = litstart[v]; q < litstart[v + 1]; ++q )
-            candidateincliques.emplace_back( litcliques[q], i );
-      }
-      pdqsort( candidateincliques.begin(), candidateincliques.end() );
-
-      adjacency.assign( (std::size_t)n * words, 0 );
-      bits.assign( words, 0 );
-      const int npairs = (int)candidateincliques.size();
-      for( int p = 0; p < npairs; )
-      {
-         const int c = candidateincliques[p].first;
-         int q = p;
-         while( q < npairs && candidateincliques[q].first == c )
-            ++q;
-         if( q - p > 1 )
-         {
-            std::fill( bits.begin(), bits.end(), 0 );
-            for( int t = p; t < q; ++t )
-            {
-               const int i = candidateincliques[t].second;
-               bits[i / 64] |= std::uint64_t{ 1 } << ( i % 64 );
-            }
-            for( int t = p; t < q; ++t )
-            {
-               std::uint64_t* row =
-                   adjacency.data() +
-                   (std::size_t)candidateincliques[t].second * words;
-               for( int w = 0; w < words; ++w )
-                  row[w] |= bits[w];
-            }
-            work += (std::int64_t)( q - p ) * ( words + 1 );
-         }
-         p = q;
-      }
-      work += 4 * (std::int64_t)npairs + (std::int64_t)n * words;
-
-      // the candidates left, all at first
-      std::fill( bits.begin(), bits.end(), ~std::uint64_t{ 0 } );
-      if( n % 64 != 0 )
-         bits[words - 1] = ( std::uint64_t{ 1 } << ( n % 64 ) ) - 1;
-      for( int i = 0; i < n; ++i )
-      {
-         if( ( bits[i / 64] >> ( i % 64 ) & 1 ) == 0 )
-            continue;
-         const int a = candidates[first + i];
-         newlits.push_back( a );
-         inclique[a] = cliquestamp;
-         const std::uint64_t* row = adjacency.data() + (std::size_t)i * words;
-         for( int w = 0; w < words; ++w )
-            bits[w] &= row[w];
-      }
-   };
-
-   for( int idx = 0; idx < ncliquerows; ++idx )
+   for( int idx = 0; idx < (int)order.size(); ++idx )
    {
       if( work > maxwork )
          break;
@@ -785,237 +799,25 @@ CliqueStrengthening<REAL>::execute( const Problem<REAL>& problem,
          break;
 
       const int r = order[idx];
-      if( status[r] != 0 )
+      if( cliquerows.isHandled( r ) )
          continue;
-      status[r] = 1;
-
-      const int* clique = crlits.data() + crstart[r];
-      const int size = crstart[r + 1] - crstart[r];
-
-      ++cliquestamp;
-      for( int k = 0; k < size; ++k )
-         inclique[clique[k]] = cliquestamp;
+      cliquerows.setHandled( r );
 
       newlits.clear();
-      if( size <= maxcliquerowsize )
-      {
-         // the candidates are the neighbours of the literal of smallest
-         // degree that conflict with all literals of the row
-         int u = clique[0];
-         for( int k = 1; k < size; ++k )
-            if( degree[clique[k]] < degree[u] )
-               u = clique[k];
-
-         candidates.clear();
-         ++candidatestamp;
-         work += degree[u] + num_cliques( u );
-         for( int k = litstart[u]; k < litstart[u + 1]; ++k )
-         {
-            const int c = litcliques[k];
-            for( int p = cliquestart[c]; p < cliquestart[c + 1]; ++p )
-            {
-               const int v = cliquelits[p];
-               if( inclique[v] == cliquestamp ||
-                   inclique[complement( v )] == cliquestamp ||
-                   iscandidate[v] == candidatestamp )
-                  continue;
-               iscandidate[v] = candidatestamp;
-               candidates.push_back( v );
-            }
-         }
-
-         // keep the candidates that conflict with all other literals of the
-         // row, from the literal of smallest degree on: either by keeping
-         // the neighbours of each literal in turn, which is cheap for
-         // literals of small degree, or by checking for the literals left
-         // that the cliques of each candidate together contain them, which
-         // is cheap for few candidates or for literals in few large cliques
-         others.clear();
-         std::int64_t othercliques = 0;
-         for( int k = 0; k < size; ++k )
-         {
-            if( clique[k] == u )
-               continue;
-            others.push_back( clique[k] );
-            othercliques += num_cliques( clique[k] );
-         }
-         pdqsort( others.begin(), others.end(),
-                  [&]( int a, int b )
-                  {
-                     return degree[a] < degree[b] ||
-                            ( degree[a] == degree[b] && a < b );
-                  } );
-
-         std::int64_t candidatecliques = count_cliques( candidates, 0 );
-         for( std::size_t next = 0; next < others.size() && !candidates.empty();
-              ++next )
-         {
-            const int a = others[next];
-            const std::int64_t n = (std::int64_t)candidates.size();
-            const std::int64_t covercost =
-                candidatecliques + n * (std::int64_t)( others.size() - next ) +
-                2 * othercliques;
-            if( neighbours_cost( a, n, candidatecliques ) <= covercost )
-            {
-               candidatecliques =
-                   keep_neighbours( candidates, 0, a, candidatecliques );
-               othercliques -= num_cliques( a );
-               continue;
-            }
-            keep_covering( candidates, others.data() + next,
-                           (int)( others.size() - next ) );
-            break;
-         }
-
-         if( !candidates.empty() )
-         {
-            // greedy extension by decreasing degree: add the next candidate
-            // and keep its neighbours, until doing this for the candidates
-            // left is more expensive than the adjacency among them
-            pdqsort( candidates.begin(), candidates.end(),
-                     [&]( int a, int b )
-                     {
-                        return degree[a] > degree[b] ||
-                               ( degree[a] == degree[b] && a < b );
-                     } );
-            if( (int)candidates.size() > maxcandidates )
-               candidates.resize( maxcandidates );
-
-            std::size_t next = 0;
-            std::int64_t spent = 0;
-            std::int64_t leftcliques = count_cliques( candidates, 0 );
-            while( next < candidates.size() )
-            {
-               const int a = candidates[next];
-               const std::int64_t n =
-                   (std::int64_t)( candidates.size() - next );
-               const std::int64_t stepcost =
-                   neighbours_cost( a, n - 1, leftcliques - num_cliques( a ) );
-               if( n > 2 && n <= maxbitsetcandidates )
-               {
-                  const std::int64_t words = ( n + 63 ) / 64;
-                  const std::int64_t bitsetcost =
-                      leftcliques * ( words + 4 ) + n * words;
-                  if( spent + stepcost > bitsetcost )
-                  {
-                     greedy_bitsets( candidates, next );
-                     break;
-                  }
-               }
-               spent += stepcost;
-               ++next;
-               newlits.push_back( a );
-               inclique[a] = cliquestamp;
-               leftcliques = keep_neighbours( candidates, next, a,
-                                              leftcliques - num_cliques( a ) );
-            }
-         }
-      }
-
-      // the clique rows not handled yet that the possibly extended clique
-      // contains
-      contained.clear();
-      const int extsize = size + (int)newlits.size();
-      auto check_rows = [&]( int literal )
-      {
-         for( int p = lrstart[literal]; p < lrend[literal]; )
-         {
-            const int r2 = litrows[p];
-            ++work;
-            if( status[r2] != 0 )
-            {
-               litrows[p] = litrows[--lrend[literal]];
-               continue;
-            }
-            ++p;
-            if( crstart[r2 + 1] - crstart[r2] > extsize )
-               continue;
-            bool iscontained = true;
-            for( int q = crstart[r2]; q < crstart[r2 + 1]; ++q )
-            {
-               ++work;
-               if( inclique[crlits[q]] != cliquestamp )
-               {
-                  iscontained = false;
-                  break;
-               }
-            }
-            if( iscontained )
-            {
-               status[r2] = 2;
-               contained.push_back( r2 );
-            }
-         }
-      };
-      for( int k = 0; k < size; ++k )
-         check_rows( clique[k] );
-      for( int a : newlits )
-         check_rows( a );
+      if( cliquerows.getSize( r ) <= maxcliquerowsize )
+         graph.extendClique( cliquerows.getLiterals( r ),
+                             cliquerows.getSize( r ), maxcandidates, newlits,
+                             work );
+      cliquerows.findContained( r, newlits, contained, work );
 
       if( newlits.empty() && contained.empty() )
          continue;
 
-      // a transaction for each row, as each extension and its removed rows
-      // are valid without the others; the bounds of the columns of the
-      // extended clique must stay as they are
       result = PresolveStatus::kReduced;
       nextended += newlits.empty() ? 0 : 1;
       nremoved += (int)contained.size();
-
-      const int row = cliquerows[r];
-      TransactionGuard<REAL> tg{ reductions };
-      if( !newlits.empty() )
-      {
-         for( int k = 0; k < size; ++k )
-            reductions.lockColBounds( clique[k] % ncols );
-         for( int a : newlits )
-            reductions.lockColBounds( a % ncols );
-      }
-      reductions.lockRow( row );
-      for( int r2 : contained )
-         reductions.lockRow( cliquerows[r2] );
-
-      if( !newlits.empty() )
-      {
-         const auto rowvec = matrix.getRowCoefficients( row );
-         for( int k = 0; k < rowvec.getLength(); ++k )
-            coefficient[rowvec.getIndices()[k]] = rowvec.getValues()[k];
-
-         // sum of x over the literals x minus sum of x over the literals
-         // 1 - x <= 1 - number of literals 1 - x, times the sign of the row
-         const REAL sign = crisrhs[r] ? 1 : -1;
-         int ncomplemented = 0;
-         auto change = [&]( int literal, bool inrow )
-         {
-            const bool positive = literal < ncols;
-            const int col = positive ? literal : literal - ncols;
-            const REAL target = positive ? sign : -sign;
-            if( !positive )
-               ++ncomplemented;
-            if( !inrow || coefficient[col] != target )
-               reductions.changeMatrixEntry( row, col, target );
-         };
-         for( int k = 0; k < size; ++k )
-            change( clique[k], true );
-         for( int a : newlits )
-            change( a, false );
-
-         if( crisrhs[r] )
-         {
-            const REAL newrhs = REAL( 1 - ncomplemented );
-            if( newrhs != rhs[row] )
-               reductions.changeRowRHS( row, newrhs );
-         }
-         else
-         {
-            const REAL newlhs = REAL( ncomplemented - 1 );
-            if( newlhs != lhs[row] )
-               reductions.changeRowLHS( row, newlhs );
-         }
-      }
-
-      for( int r2 : contained )
-         reductions.markRowRedundant( cliquerows[r2] );
+      addTransaction( problem, cliquerows, r, newlits, contained, coefficient,
+                      reductions );
    }
 
    return result;

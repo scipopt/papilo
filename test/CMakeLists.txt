@@ -306,6 +306,9 @@ set(unit_tests
         "clique-strengthening-overlapping-cliques-apply"
         "clique-strengthening-large-extension-apply"
         "clique-strengthening-greedy-adds-one-of-nonadjacent"
+        "conflict-graph-extends-clique"
+        "conflict-graph-greedy-skips-nonadjacent"
+        "clique-rows-contained"
 
         ${PAPILOLIB_TESTS}
         ${BOOST_REQUIRED_TESTS}
