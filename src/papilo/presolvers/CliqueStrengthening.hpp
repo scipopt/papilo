@@ -243,8 +243,8 @@ CliqueRows::checkRows( int literal, int cliquesize, Vec<int>& contained,
 }
 
 inline void
-CliqueRows::findContained( int r, const Vec<int>& newlits,
-                           Vec<int>& contained, std::int64_t& work )
+CliqueRows::findContained( int r, const Vec<int>& newlits, Vec<int>& contained,
+                           std::int64_t& work )
 {
    if( cliquestamp == std::numeric_limits<int>::max() )
    {
@@ -679,10 +679,12 @@ CliqueStrengthening<REAL>::buildConflictGraph( const Problem<REAL>& problem,
 
 template <typename REAL>
 void
-CliqueStrengthening<REAL>::addTransaction(
-    const Problem<REAL>& problem, const CliqueRows& cliquerows, int r,
-    const Vec<int>& newlits, const Vec<int>& contained,
-    Vec<REAL>& coefficient, Reductions<REAL>& reductions ) const
+CliqueStrengthening<REAL>::addTransaction( const Problem<REAL>& problem,
+                                           const CliqueRows& cliquerows, int r,
+                                           const Vec<int>& newlits,
+                                           const Vec<int>& contained,
+                                           Vec<REAL>& coefficient,
+                                           Reductions<REAL>& reductions ) const
 {
    const ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix();
    const int ncols = problem.getNCols();

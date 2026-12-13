@@ -26,8 +26,8 @@
 #include "papilo/core/PresolveMethod.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemBuilder.hpp"
-#include "papilo/misc/ConflictGraph.hpp"
 #include "papilo/external/catch/catch_amalgamated.hpp"
+#include "papilo/misc/ConflictGraph.hpp"
 
 #include <map>
 #include <set>
