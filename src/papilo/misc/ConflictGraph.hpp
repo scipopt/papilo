@@ -518,8 +518,7 @@ ConflictGraph::extendClique( const int* clique, int size, int maxcandidates,
          othercliques -= getNCliquesOf( a );
          continue;
       }
-      keepCovering( others.data() + next, (int)( others.size() - next ),
-                    work );
+      keepCovering( others.data() + next, (int)( others.size() - next ), work );
       break;
    }
 
