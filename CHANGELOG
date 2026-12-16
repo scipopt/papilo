@@ -29,6 +29,11 @@ Fixed bugs
 - set objective coefficients that are zero within epsilon to zero in trivial presolve to avoid wrongly detecting unboundedness due to round-off errors in the input (scip#320)
 - tighten the rounded bound of an integral column if it violates the singleton row to avoid removing a row that is not redundant (#111)
 
+Miscellaneous
+-------------
+
+- Probing: limit the total extra work granted for found reductions per call to 98 times the number of nonzeros to apply the reductions earlier and to avoid excessive running times on large instances (#108)
+
 @section RN302 PaPILO 3.0.2
 
 Fixed bugs
