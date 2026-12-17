@@ -149,22 +149,23 @@ TEST_CASE("clique-probing-1", "[presolve]") {
    REQUIRE(presolveStatus == PresolveStatus::kReduced);
 
    // y - v = 0 yields the cliques {y, ~v} and {~y, v} in the clique table, so
-   // clique probing and probing both find that column 4 can be replaced by
-   // column 1, on top of the upper bound change on column 3. replaceCol() emits
+   // column 4 can be replaced by column 1, on top of the upper bound change on
+   // column 3. With TBB clique probing and probing both find the replacement,
+   // whereas the serial clique probing aborts early on such small cliques and
+   // only probing finds it. Hence, duplicates are ignored. replaceCol() emits
    // two entries per replacement: (factor, REPLACE, col1) followed by
    // (offset, NONE, col2).
    Vec<std::tuple<int, int, double>> red = collectReductions( reductions );
-   REQUIRE( red.size() == 5 );
+   red.erase( std::unique( red.begin(), red.end() ), red.end() );
+   REQUIRE( red.size() == 3 );
+
+   // col4 = 1 * col1 + 0
+   REQUIRE( red[0] == std::make_tuple( 1, (int)ColReduction::NONE, 0.0 ) );
+   REQUIRE( red[2] == std::make_tuple( 4, (int)ColReduction::REPLACE, 1.0 ) );
 
    // upper bound of col3 is tightened to 1
-   REQUIRE( red[2] ==
+   REQUIRE( red[1] ==
             std::make_tuple( 3, (int)ColReduction::UPPER_BOUND, 1.0 ) );
-
-   // col4 = 1 * col1 + 0, found twice
-   REQUIRE( red[0] == std::make_tuple( 1, (int)ColReduction::NONE, 0.0 ) );
-   REQUIRE( red[1] == std::make_tuple( 1, (int)ColReduction::NONE, 0.0 ) );
-   REQUIRE( red[3] == std::make_tuple( 4, (int)ColReduction::REPLACE, 1.0 ) );
-   REQUIRE( red[4] == std::make_tuple( 4, (int)ColReduction::REPLACE, 1.0 ) );
 }
 
 
