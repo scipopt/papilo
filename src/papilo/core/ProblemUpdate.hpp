@@ -167,7 +167,7 @@ class ProblemUpdate
    ProblemUpdate( Problem<REAL>& problem, PostsolveStorage<REAL>& postsolve,
                   Statistics& stats, const PresolveOptions& presolveOptions,
                   const Num<REAL>& num, const Message& msg,
-                  std::unique_ptr<CertificateInterface<REAL>>&_certificateinterface );
+                  std::unique_ptr<CertificateInterface<REAL>>&_certificate_interface );
 
    void
    setPostponeSubstitutions( bool value )
@@ -1374,10 +1374,13 @@ ProblemUpdate<REAL>::trivialColumnPresolve()
          }
       }
 
+      if( obj[col] != 0 && num.isZero( obj[col] ) )
+         obj[col] = 0;
+
       status = apply_dualfix( lbs, ubs, cflags, obj, locks, col );
       if( status == PresolveStatus::kUnbndOrInfeas )
          return status;
-      else if( status == PresolveStatus::kReduced )
+      if( status == PresolveStatus::kReduced )
          continue;
 
       switch( colsize[col] )
@@ -1387,6 +1390,8 @@ ProblemUpdate<REAL>::trivialColumnPresolve()
          break;
       case 1:
          singletonColumns.push_back( col );
+         default:
+            break;
       }
    }
 
