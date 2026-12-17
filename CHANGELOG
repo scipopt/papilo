@@ -32,6 +32,7 @@ Interface changes
 - CertificateInterface::setInfeasibleCauseParallelRows() to certify infeasibility of two parallel rows
 - Problem::getCliqueTable(), Problem::setCliqueTable() and ProblemBuilder::setCliqueTable() to access and pass a CliqueTable (PAPILO_API_VERSION 15)
 - Problem::init_impl_table(), Problem::init_clique_table() and Problem::init_impl_and_clique_table() to initialize the ImplTable and CliqueTable from the constraints (PAPILO_API_VERSION 15)
+- Probing::set_numcliquefails() to set the parameter probing.numcliquefails (PAPILO_API_VERSION 12)
 - Probing::set_propagate_cliques(), Probing::set_initialbatchsize() and Probing::set_ratiocoveredcliquevars() (PAPILO_API_VERSION 15)
 - Problem::is_clique() was moved to CliqueMerging (PAPILO_API_VERSION 15)
 
