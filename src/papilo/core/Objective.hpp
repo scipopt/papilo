@@ -38,7 +38,7 @@ struct Objective
    Vec<REAL> coefficients;
 
    /// offset of objective function
-   REAL offset;
+   REAL offset{ 0 };
 
    template <typename Archive>
    void
