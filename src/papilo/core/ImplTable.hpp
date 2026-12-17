@@ -100,8 +100,8 @@ class ImplTable
       assert( ( binvar >= 0 ) && binvar < n );
       assert( sorted );
       int lit = makeLit( binvar, n, isPos );
-      return Vec<Implication<REAL>>( &impls[firstBin[lit]],
-                                           &impls[firstBin[lit + 1]] );
+      return Vec<Implication<REAL>>( impls.data() + firstBin[lit],
+                                           impls.data() + firstBin[lit + 1] );
    }
 
    Vec<Implication<REAL>>   getImplsByImplied( int implied, bool isUpper )
@@ -111,8 +111,8 @@ class ImplTable
       assert( byImpliedValid );
       assert( byImpliedSorted );
       int var = makeImplied( implied, n, isUpper );
-      return Vec<Implication<REAL>>( &byImplied[firstImplied[var]],
-                                           &byImplied[firstImplied[var + 1]] );
+      return Vec<Implication<REAL>>( byImplied.data() + firstImplied[var],
+                                           byImplied.data() + firstImplied[var + 1] );
    }
 
    /* Modifiers */
@@ -199,8 +199,8 @@ class ImplTable
       for( int var = 0; var < 2 * n; var++ )
       {
          double mult = var < n ? +1.0 : -1.0;
-         std::sort( &byImplied[firstImplied[var]],
-                    &byImplied[firstImplied[var + 1]],
+         std::sort( byImplied.data() + firstImplied[var],
+                    byImplied.data() + firstImplied[var + 1],
                     [=]( const Implication<REAL>& x, const Implication<REAL>& y )
                     { return ( mult * x.bound ) < ( mult * y.bound ); } );
       }

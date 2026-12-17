@@ -337,7 +337,8 @@ TEST_CASE( "probing-substitution-of-column-with-infinite-bound", "[presolve]" )
       const auto& reds = reductions.getReductions();
       const auto& transaction = reductions.getTransactions()[0];
       auto status = problemUpdate.applyTransaction(
-                   &reds[transaction.start], &reds[transaction.end],
+                   reds.data() + transaction.start,
+                   reds.data() + transaction.end,
                    ArgumentType::kPrimal );
       REQUIRE( (status == ApplyResult::kApplied) );
 
