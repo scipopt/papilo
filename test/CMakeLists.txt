@@ -117,6 +117,7 @@ set(unit_tests
    "clique-detection-9"
    "clique-detection-10"
    "clique-detection-11"
+   "clique-detection-limit"
 
    "problem-comparisons"
 

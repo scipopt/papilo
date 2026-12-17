@@ -194,20 +194,24 @@ class Problem
       //TODO: handle double aggregations and other constraints
    }
 
-   void init_clique_table(const Num<REAL>& num)
+   /// extraction_factor: limits the cliques extracted from one side of a
+   /// knapsack constraint: the largest clique is always added, further ones
+   /// only until their nonzeros exceed extraction_factor times the number of
+   /// binary variables of the constraint
+   void init_clique_table(const Num<REAL>& num, double extraction_factor = 2.0)
    {
       clique_table.setNcols(getNCols());
       for (int i = 0; i < getNRows(); ++i) {
-         extract_cliques( constraintMatrix, i, num, getVariableDomains(), clique_table, true);
-         extract_cliques( constraintMatrix, i, num, getVariableDomains(), clique_table, false);
+         extract_cliques( constraintMatrix, i, num, getVariableDomains(), clique_table, true, extraction_factor);
+         extract_cliques( constraintMatrix, i, num, getVariableDomains(), clique_table, false, extraction_factor);
       }
       clique_table.constructLitWiseRepr();
    }
 
    void
-   init_impl_and_clique_table( const Num<REAL>& num) {
+   init_impl_and_clique_table( const Num<REAL>& num, double extraction_factor = 2.0 ) {
       init_impl_table(num);
-      init_clique_table(num);
+      init_clique_table(num, extraction_factor);
    }
 
    /// notify the clique table that the parallel columns col1 and col2 are
@@ -518,7 +522,8 @@ class Problem
    }
 
    void extract_cliques(const ConstraintMatrix<REAL> &matrix, int row,
-                       const Num<REAL> &num, const VariableDomains<REAL> &domains, CliqueTable &cliqueTable, bool use_left_side) {
+                       const Num<REAL> &num, const VariableDomains<REAL> &domains, CliqueTable &cliqueTable, bool use_left_side,
+                       double extraction_factor) {
       const int nCols = getNCols();
       auto flags = matrix.getRowFlags()[row];
 
@@ -633,33 +638,40 @@ class Problem
          return;
       }
 
-      // extract cliques from knapsack constraints
-      // iterate over all variables starting at one with the smallest coefficients
-      for (size_t k =  binary_vars.size() - 1; k > 0; --k) {
-         // compute the coefficient they need to have to become a clique with k
-         REAL limit = rhs - binary_vars[k].coef;
+      // first ensure that the "major" clique is also included
+      // It has at least two variables, since the two largest coefficients exceed rhs as checked above.
+      // for example for 10 x0 + 9 x1 + 8 x2 + 7 x3 + 6 x4 + 5 x5 + 4 x6 + 3 x7 + 2 x8 + 1 x9  <=  10.5
+      // this would be x0 + x1 + x2 + x3 + x4 + x5 <=1
+      const size_t nbinaries = binary_vars.size();
+      size_t cliquesize = 2;
+      while (cliquesize < nbinaries &&
+             num.isGT(binary_vars[cliquesize - 1].coef, rhs - binary_vars[cliquesize].coef))
+         ++cliquesize;
 
-         std::vector<int> clique;
-         size_t firstNotIncluded = k;
+      auto literal = [&](const size_t i) {
+         return binary_vars[i].negated ? negLit(binary_vars[i].col, nCols) : posLit(binary_vars[i].col, nCols);
+      };
 
-         /* select all variables with coefficients larger than limit and add them to the clique*/
-         for (size_t i = 0; i < k; ++i) {
-            if (num.isGT(binary_vars[i].coef, limit))
-               clique.push_back( binary_vars[i].negated ? negLit(binary_vars[i].col, nCols) : posLit(binary_vars[i].col, nCols));
-            else {
-               firstNotIncluded = i;
-               break;
-            }
-         }
+      Vec<int> clique;
+      clique.reserve(cliquesize);
+      for (size_t i = 0; i < cliquesize; ++i)
+         clique.push_back(literal(i));
+      cliqueTable.add(clique, false, row);
 
-         clique.push_back(binary_vars[k].negated ? negLit(binary_vars[k].col, nCols) : posLit(binary_vars[k].col, nCols));
-
-         if (clique.size() >= 2)
-            cliqueTable.add(clique, false, row);
-
-         // we generated a maximal clique -> all other clique will be subsets
-         if (firstNotIncluded == k)
+      // limit the nonzeros of the cliques extracted from one side of a knapsack constraint to this factor times its number of binary variables (the largest clique is always extracted)
+      const double maxnonzeros = extraction_factor * static_cast<double>(nbinaries);
+      double nonzeros = static_cast<double>(cliquesize);
+      size_t nlarger = cliquesize - 1;
+      for (size_t k = cliquesize; k < nbinaries && nonzeros <= maxnonzeros; ++k) {
+         const REAL limit = rhs - binary_vars[k].coef;
+         while (nlarger > 0 && !num.isGT(binary_vars[nlarger - 1].coef, limit))
+            --nlarger;
+         if (nlarger == 0)
             break;
+         clique.resize(nlarger);
+         clique.push_back(literal(k));
+         cliqueTable.add(clique, false, row);
+         nonzeros += static_cast<double>(clique.size());
       }
    }
 

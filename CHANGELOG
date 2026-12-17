@@ -52,7 +52,8 @@ Interface changes
 - probing.numcliquefails = 3: number of times clique probing may fail before being disabled (PAPILO_API_VERSION 12)
 - probing.propagate_cliques = 1: should the clique table be used for propagation (PAPILO_API_VERSION 15)
 - probing.clique_work_per_row = 10: maximal number of nonzeros per row of the problem in the columns of the probed cliques (PAPILO_API_VERSION 15)
-- presolve.do_not_update_impl_and_clique_table = 0: do not initialize the Impl- and Clique Table (avoid overwriting one passed by the user) (PAPILO_API_VERSION 15)
+- presolve.init_impl_and_clique_table = 1: initialize the implication and clique table from the constraints (set to 0 to keep the tables passed by the user) (PAPILO_API_VERSION 15)
+- presolve.clique_extraction_factor = 2: stop extracting cliques from a knapsack constraint if more than this factor times its number of binary variables nonzeros were added to the clique table (PAPILO_API_VERSION 15)
 - propagation.minboundimprovement = 0.001: minimal absolute tightening of a bound such that constraint propagation is applied (PAPILO_API_VERSION 14)
 
 
@@ -81,6 +82,7 @@ Build system
 
 Fixed bugs
 ----------
+- initialize the offset of the objective with 0, since it was undefined if it was not set in the ProblemBuilder
 - OpbWriter: fixed bug where negative numbers were not correctly cast
 - OpbWriter: fixed sign of the objective offset and write coefficients and sides as arbitrary precision integers instead of long to avoid overflows
 - OpbWriter: scale rows with fractional coefficients to integral values if VeriPB is disabled and return false instead of writing an invalid file if this is not possible

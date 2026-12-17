@@ -384,6 +384,45 @@ TEST_CASE( "clique-detection-11", "[core]") {
    REQUIRE(problem.getCliqueTable().getClique(0).size() == 4);
 }
 
+TEST_CASE( "clique-detection-limit", "[core]") {
+   // 10 x0 + 9 x1 + ... + 1 x9 <= 10.5
+   // -> cliques of size 6, 5, 4, 3 and 2, the largest has to be stored first
+   Vec<std::tuple<int, int, double>> entries;
+   for( int i = 0; i < 10; ++i )
+      entries.emplace_back( 0, i, 10.0 - i );
+
+   Vec<uint8_t> integral( 10, 1 );
+   Vec<double> lb( 10, 0.0 );
+   Vec<double> ub( 10, 1.0 );
+   Vec<double> rhs{10.5};
+   Vec<double> lhs{-100};
+
+   auto extract = [&]( double factor ) {
+      auto problem = setupProblemWithCliques(rhs, lhs, ub, lb, entries, integral);
+      problem.init_clique_table({}, factor);
+      const auto& table = problem.getCliqueTable();
+      Vec<Vec<int>> cliques;
+      for( int i = 0; i < table.nCliques(); ++i )
+      {
+         const auto clique = table.getClique( i );
+         cliques.emplace_back( clique.begin(), clique.end() );
+      }
+      return cliques;
+   };
+
+   const Vec<Vec<int>> all{ { 0, 1, 2, 3, 4, 5 },
+                            { 0, 1, 2, 3, 6 },
+                            { 0, 1, 2, 7 },
+                            { 0, 1, 8 },
+                            { 0, 9 } };
+
+   REQUIRE( extract( 100.0 ) == all );
+   // the largest clique is always stored
+   REQUIRE( extract( 0.0 ) == Vec<Vec<int>>{ all[0] } );
+   // stop as soon as more than 10 nonzeros are stored
+   REQUIRE( extract( 1.0 ) == Vec<Vec<int>>{ all[0], all[1] } );
+}
+
 Problem<double>
 setupProblemWithProbing()
 {

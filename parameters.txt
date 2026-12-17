@@ -82,8 +82,11 @@ presolve.boundrelax = 0
 # maximum number of integral variables for trying to solve disconnected components of the problem in presolving (-1: disabled)  [Integer: [-1,2147483647]]
 presolve.componentsmaxint = 0
 
-# do not initialize the Impl- and Clique Table (avoid overwriting one passed by the user)
-presolve.do_not_update_impl_and_clique_table = 0
+# initialize the implication and clique table from the constraints (set to 0 to keep the tables passed by the user)  [Boolean: {0,1}]
+presolve.init_impl_and_clique_table = 1
+
+# stop extracting cliques from a knapsack constraint if more than this factor times its number of binary variables nonzeros were added to the clique table  [Numerical: [0,1.7976931348623157e+308]]
+presolve.clique_extraction_factor = 2
 
 # abort the presolver after a specified number of reductions. [Integer: [0,4294967295]]
 presolve.max_reduction_seq = 1000000000
