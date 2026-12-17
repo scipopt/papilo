@@ -62,6 +62,14 @@ setupProblemWithCliqueProbing();
 Problem<double>
 setupProblemWithCliqueProbingSubstitution();
 
+Problem<double>
+setupProblemWithProbingSubstitutionOfInteger();
+
+Problem<double>
+setupProblemWithProbingSubstitutionOfInfiniteColumn( double lb_y, bool lb_y_inf,
+                                                     double ub_y, bool ub_y_inf,
+                                                     double coef_p, double rhs );
+
 TEST_CASE("happy-path-probing", "[presolve]") {
    Num<double> num{};
    double time = 0.0;
@@ -141,23 +149,22 @@ TEST_CASE("clique-probing-1", "[presolve]") {
    REQUIRE(presolveStatus == PresolveStatus::kReduced);
 
    // y - v = 0 yields the cliques {y, ~v} and {~y, v} in the clique table, so
-   // probing the cliques finds the replacements between columns 1 and 4 on top
-   // of the upper bound change on column 3. replaceCol() emits two entries per
-   // replacement: (factor, REPLACE, col1) followed by (offset, NONE, col2).
+   // clique probing and probing both find that column 4 can be replaced by
+   // column 1, on top of the upper bound change on column 3. replaceCol() emits
+   // two entries per replacement: (factor, REPLACE, col1) followed by
+   // (offset, NONE, col2).
    Vec<std::tuple<int, int, double>> red = collectReductions( reductions );
    REQUIRE( red.size() == 5 );
-
-   // col1 = 1 * col4 + 0
-   REQUIRE( red[0] == std::make_tuple( 1, (int)ColReduction::REPLACE, 1.0 ) );
-   REQUIRE( red[1] == std::make_tuple( 1, (int)ColReduction::NONE, 0.0 ) );
 
    // upper bound of col3 is tightened to 1
    REQUIRE( red[2] ==
             std::make_tuple( 3, (int)ColReduction::UPPER_BOUND, 1.0 ) );
 
-   // col4 = 1 * col1 + 0
+   // col4 = 1 * col1 + 0, found twice
+   REQUIRE( red[0] == std::make_tuple( 1, (int)ColReduction::NONE, 0.0 ) );
+   REQUIRE( red[1] == std::make_tuple( 1, (int)ColReduction::NONE, 0.0 ) );
    REQUIRE( red[3] == std::make_tuple( 4, (int)ColReduction::REPLACE, 1.0 ) );
-   REQUIRE( red[4] == std::make_tuple( 4, (int)ColReduction::NONE, 0.0 ) );
+   REQUIRE( red[4] == std::make_tuple( 4, (int)ColReduction::REPLACE, 1.0 ) );
 }
 
 
@@ -190,54 +197,155 @@ TEST_CASE("clique-probing-2", "[presolve]") {
    // configurations emit exactly the same reductions, only the order differs,
    // which collectReductions() normalises away.
    Vec<std::tuple<int, int, double>> red = collectReductions( reductions );
-   REQUIRE( red.size() == 18 );
+   REQUIRE( red.size() == 16 );
 
-   // col0 = 1 * col5 + 0
-   REQUIRE( red[0] == std::make_tuple( 0, (int)ColReduction::REPLACE, 1.0 ) );
-   REQUIRE( red[1] == std::make_tuple( 0, (int)ColReduction::NONE, 0.0 ) );
+   // col0 is the offset column of col5 = 1 * col0 + 0, found twice
+   REQUIRE( red[0] ==
+            std::make_tuple( 0, (int)ColReduction::NONE, 0.0 ) );
+   REQUIRE( red[1] ==
+            std::make_tuple( 0, (int)ColReduction::NONE, 0.0 ) );
 
-   // upper bound of col1 is tightened to 0 ...
+   // upper bound of col1 is tightened to 0
    REQUIRE( red[2] ==
             std::make_tuple( 1, (int)ColReduction::UPPER_BOUND, 0.0 ) );
-   // ... and col1 is the offset column of col6 = -1 * col1 + 1
-   REQUIRE( red[3] == std::make_tuple( 1, (int)ColReduction::NONE, 1.0 ) );
 
    // col2 is the offset column of col9 = 1 * col2 + 0, found twice
-   REQUIRE( red[4] == std::make_tuple( 2, (int)ColReduction::NONE, 0.0 ) );
-   REQUIRE( red[5] == std::make_tuple( 2, (int)ColReduction::NONE, 0.0 ) );
+   REQUIRE( red[3] ==
+            std::make_tuple( 2, (int)ColReduction::NONE, 0.0 ) );
+   REQUIRE( red[4] ==
+            std::make_tuple( 2, (int)ColReduction::NONE, 0.0 ) );
 
    // upper bound of col3 is tightened to 0
-   REQUIRE( red[6] ==
+   REQUIRE( red[5] ==
             std::make_tuple( 3, (int)ColReduction::UPPER_BOUND, 0.0 ) );
 
    // col4 is the offset column of col8 = -1 * col4 + 1, found twice
-   REQUIRE( red[7] == std::make_tuple( 4, (int)ColReduction::NONE, 1.0 ) );
-   REQUIRE( red[8] == std::make_tuple( 4, (int)ColReduction::NONE, 1.0 ) );
+   REQUIRE( red[6] ==
+            std::make_tuple( 4, (int)ColReduction::NONE, 1.0 ) );
+   REQUIRE( red[7] ==
+            std::make_tuple( 4, (int)ColReduction::NONE, 1.0 ) );
 
-   // col5 = 1 * col0 + 0
-   REQUIRE( red[9] == std::make_tuple( 5, (int)ColReduction::REPLACE, 1.0 ) );
-   REQUIRE( red[10] == std::make_tuple( 5, (int)ColReduction::NONE, 0.0 ) );
+   // col5 = 1 * col0 + 0, found twice
+   REQUIRE( red[8] ==
+            std::make_tuple( 5, (int)ColReduction::REPLACE, 1.0 ) );
+   REQUIRE( red[9] ==
+            std::make_tuple( 5, (int)ColReduction::REPLACE, 1.0 ) );
 
-   // col6 = -1 * col1 + 1
-   REQUIRE( red[11] ==
-            std::make_tuple( 6, (int)ColReduction::REPLACE, -1.0 ) );
    // lower bound of col6 is tightened to 1
-   REQUIRE( red[12] ==
+   REQUIRE( red[10] ==
             std::make_tuple( 6, (int)ColReduction::LOWER_BOUND, 1.0 ) );
 
    // upper bound of col7 is tightened to 0
-   REQUIRE( red[13] ==
+   REQUIRE( red[11] ==
             std::make_tuple( 7, (int)ColReduction::UPPER_BOUND, 0.0 ) );
 
    // col8 = -1 * col4 + 1, found twice
-   REQUIRE( red[14] ==
+   REQUIRE( red[12] ==
             std::make_tuple( 8, (int)ColReduction::REPLACE, -1.0 ) );
-   REQUIRE( red[15] ==
+   REQUIRE( red[13] ==
             std::make_tuple( 8, (int)ColReduction::REPLACE, -1.0 ) );
 
    // col9 = 1 * col2 + 0, found twice
-   REQUIRE( red[16] == std::make_tuple( 9, (int)ColReduction::REPLACE, 1.0 ) );
-   REQUIRE( red[17] == std::make_tuple( 9, (int)ColReduction::REPLACE, 1.0 ) );
+   REQUIRE( red[14] ==
+            std::make_tuple( 9, (int)ColReduction::REPLACE, 1.0 ) );
+   REQUIRE( red[15] ==
+            std::make_tuple( 9, (int)ColReduction::REPLACE, 1.0 ) );
+}
+
+TEST_CASE( "probing-substitution-of-integer-by-binary", "[presolve]" )
+{
+   double time = 0.0;
+   int cause = -1;
+   Timer t{ time };
+   Num<double> num{};
+   Message msg{};
+   Problem<double> problem = setupProblemWithProbingSubstitutionOfInteger();
+   Statistics statistics{};
+   PresolveOptions presolveOptions{};
+   presolveOptions.dualreds = 0;
+   PostsolveStorage<double> postsolve =
+       PostsolveStorage<double>( problem, num, presolveOptions );
+   ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                        presolveOptions, num, msg );
+   Probing<double> presolvingMethod{};
+   Reductions<double> reductions{};
+   problem.recomputeAllActivities();
+
+   PresolveStatus presolveStatus =
+       presolvingMethod.execute( problem, problemUpdate, num, reductions, t, cause );
+
+   // probing on p yields y = 1 + p; the integer y must be replaced and not the
+   // binary p, since the substitution is not invertible in this form
+   REQUIRE( presolveStatus == PresolveStatus::kReduced );
+   REQUIRE( reductions.size() == 2 );
+   REQUIRE( reductions.getReduction( 0 ).row == papilo::ColReduction::REPLACE );
+   REQUIRE( reductions.getReduction( 0 ).col == 0 );
+   REQUIRE( reductions.getReduction( 0 ).newval == 1 );
+   REQUIRE( reductions.getReduction( 1 ).row == papilo::ColReduction::NONE );
+   REQUIRE( reductions.getReduction( 1 ).col == 1 );
+   REQUIRE( reductions.getReduction( 1 ).newval == 1 );
+}
+
+TEST_CASE( "probing-substitution-of-column-with-infinite-bound", "[presolve]" )
+{
+   // the stored value of the infinite bound of y must not be transferred to p
+   struct Instance
+   {
+      double lb_y;
+      bool lb_y_inf;
+      double ub_y;
+      bool ub_y_inf;
+      double coef_p, rhs;
+   };
+   const Vec<Instance> instances{ // y in (-inf, 1]: y = -1 + 2 * p
+                                  { 0, true, 1, false, -2, -1 },
+                                  // y in [-1, inf): y = 1 - 2 * p
+                                  { -1, false, 0, true, 2, 1 } };
+
+   for( const Instance& i : instances )
+   {
+      Problem<double> problem =
+          setupProblemWithProbingSubstitutionOfInfiniteColumn(
+              i.lb_y, i.lb_y_inf, i.ub_y, i.ub_y_inf, i.coef_p, i.rhs );
+      double time = 0.0;
+      int cause = -1;
+      Timer t{ time };
+      Num<double> num{};
+      Message msg{};
+      Statistics statistics{};
+      PresolveOptions presolveOptions{};
+      presolveOptions.dualreds = 0;
+      PostsolveStorage<double> postsolve =
+          PostsolveStorage<double>( problem, num, presolveOptions );
+      ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                           presolveOptions, num, msg );
+      Probing<double> presolvingMethod{};
+      Reductions<double> reductions{};
+      problem.recomputeAllActivities();
+      problemUpdate.checkChangedActivities();
+
+      REQUIRE( presolvingMethod.execute( problem, problemUpdate, num,
+                                         reductions, t, cause ) ==
+               PresolveStatus::kReduced );
+      REQUIRE( reductions.size() == 2 );
+      REQUIRE( reductions.getReduction( 0 ).row ==
+               papilo::ColReduction::REPLACE );
+      REQUIRE( reductions.getReduction( 0 ).col == 0 );
+
+      problemUpdate.setPostponeSubstitutions( false );
+      const auto& reds = reductions.getReductions();
+      const auto& transaction = reductions.getTransactions()[0];
+      auto status = problemUpdate.applyTransaction(
+                   &reds[transaction.start], &reds[transaction.end],
+                   ArgumentType::kPrimal );
+      REQUIRE( (status == ApplyResult::kApplied) );
+
+      const Vec<ColFlags>& flags = problem.getColFlags();
+      REQUIRE( flags[0].test( ColFlag::kSubstituted ) );
+      REQUIRE_FALSE( flags[1].test( ColFlag::kFixed ) );
+      REQUIRE( problem.getLowerBounds()[1] == 0 );
+      REQUIRE( problem.getUpperBounds()[1] == 1 );
+   }
 }
 
 Problem<double>
@@ -787,4 +895,72 @@ TEST_CASE( "clique-probing-upgrades-clique-to-equation", "[presolve]" )
    runProbing( problem, reductions );
 
    REQUIRE( cliqueTable.cliqueIsEqual( knapsackclique ) );
+}
+
+Problem<double>
+setupProblemWithProbingSubstitutionOfInteger()
+{
+   // y - p = 1
+   // y integer in [1,2], p binary
+   Vec<double> coefficients{ 1.0, 1.0 };
+   Vec<double> upperBounds{ 2.0, 1.0 };
+   Vec<double> lowerBounds{ 1.0, 0.0 };
+   Vec<uint8_t> isIntegral{ 1, 1 };
+
+   Vec<double> rhs{ 1.0 };
+   Vec<double> lhs{ 1.0 };
+   Vec<std::string> rowNames{ "A1" };
+   Vec<std::string> columnNames{ "y", "p" };
+   Vec<std::tuple<int, int, double>> entries{
+       std::tuple<int, int, double>{ 0, 0, 1.0 },
+       std::tuple<int, int, double>{ 0, 1, -1.0 } };
+
+   ProblemBuilder<double> pb;
+   pb.reserve( entries.size(), rowNames.size(), columnNames.size() );
+   pb.setNumRows( rowNames.size() );
+   pb.setNumCols( columnNames.size() );
+   pb.setColUbAll( upperBounds );
+   pb.setColLbAll( lowerBounds );
+   pb.setObjAll( coefficients );
+   pb.setObjOffset( 0.0 );
+   pb.setColIntegralAll( isIntegral );
+   pb.setRowRhsAll( rhs );
+   pb.setRowLhsAll( lhs );
+   pb.addEntryAll( entries );
+   pb.setColNameAll( columnNames );
+   pb.setProblemName( "matrix for testing probing substitution of integer" );
+   Problem<double> problem = pb.build();
+   return problem;
+}
+
+Problem<double>
+setupProblemWithProbingSubstitutionOfInfiniteColumn( double lb_y, bool lb_y_inf,
+                                                     double ub_y, bool ub_y_inf,
+                                                     double coef_p, double rhs )
+{
+   // y + coef_p * p = rhs
+   // -100 <= y + p + z <= 100
+   // y integer in [lb_y, ub_y], p binary, z continuous
+   ProblemBuilder<double> pb;
+   pb.reserve( 5, 2, 3 );
+   pb.setNumRows( 2 );
+   pb.setNumCols( 3 );
+   pb.setColLbAll( Vec<double>{ lb_y, 0.0, 0.0 } );
+   pb.setColUbAll( Vec<double>{ ub_y, 1.0, 10.0 } );
+   pb.setColLbInf( 0, lb_y_inf );
+   pb.setColUbInf( 0, ub_y_inf );
+   pb.setObjAll( Vec<double>{ 1.0, 1.0, 1.0 } );
+   pb.setObjOffset( 0.0 );
+   pb.setColIntegralAll( Vec<uint8_t>{ 1, 1, 0 } );
+   pb.setRowRhsAll( Vec<double>{ rhs, 100.0 } );
+   pb.setRowLhsAll( Vec<double>{ rhs, -100.0 } );
+   pb.addEntryAll( Vec<std::tuple<int, int, double>>{ { 0, 0, 1.0 },
+                                                      { 0, 1, coef_p },
+                                                      { 1, 0, 1.0 },
+                                                      { 1, 1, 1.0 },
+                                                      { 1, 2, 1.0 } } );
+   pb.setColNameAll( Vec<std::string>{ "y", "p", "z" } );
+   pb.setProblemName( "matrix for testing probing substitution with infinite "
+                      "bound" );
+   return pb.build();
 }

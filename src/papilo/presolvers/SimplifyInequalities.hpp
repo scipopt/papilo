@@ -67,9 +67,27 @@ class SimplifyInequalities : public PresolveMethod<REAL>
             const Timer& timer, int& reason_of_infeasibility) override;
 
  private:
+   PAPILO_NO_EXPORT
    REAL
    computeGreatestCommonDivisor( REAL val1, REAL val2, const Num<REAL>& num );
 
+   PAPILO_NO_EXPORT
+   /// largest multiple of gcd that is at most rhs + feastol
+   static REAL
+   feasFloorToMultiple( const REAL& rhs, const REAL& gcd, const Num<REAL>& num )
+   {
+      return floor( REAL( ( rhs + num.getFeasTol() ) / gcd ) ) * gcd;
+   }
+
+   PAPILO_NO_EXPORT
+   /// smallest multiple of gcd that is at least lhs - feastol
+   static REAL
+   feasCeilToMultiple( const REAL& lhs, const REAL& gcd, const Num<REAL>& num )
+   {
+      return ceil( REAL( ( lhs - num.getFeasTol() ) / gcd ) ) * gcd;
+   }
+
+   PAPILO_NO_EXPORT
    void
    simplify( const REAL* values, const int* colinds, int rowLength,
              const RowActivity<REAL>& activity, const RowFlags& rflag,
@@ -78,16 +96,20 @@ class SimplifyInequalities : public PresolveMethod<REAL>
              Vec<int>& coeffDelete, REAL& gcd, bool& change,
              const Num<REAL>& num );
 
+   PAPILO_NO_EXPORT
    bool
    isUnbounded( int row, const Vec<RowFlags>& rowFlags ) const;
 
+   PAPILO_NO_EXPORT
    bool
    isRedundant( int row, const Vec<RowFlags>& rflags ) const;
 
+   PAPILO_NO_EXPORT
    bool
    isInfiniteActivity( const Vec<RowActivity<REAL>>& activities,
                        int row ) const;
 
+   PAPILO_NO_EXPORT
    PresolveStatus
    perform_simplify_ineq_task(
        const Num<REAL>& num, const ConstraintMatrix<REAL>& consMatrix,
@@ -98,11 +120,11 @@ class SimplifyInequalities : public PresolveMethod<REAL>
        Vec<int>& colOrder );
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class SimplifyInequalities<double>;
-extern template class SimplifyInequalities<Quad>;
-extern template class SimplifyInequalities<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE SimplifyInequalities<double>;
+extern template class PAPILO_EXPORT_TEMPLATE SimplifyInequalities<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE SimplifyInequalities<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 /***
  * to calculate the Greatest Common Divisor heuristics are used according to
@@ -129,16 +151,19 @@ REAL
 SimplifyInequalities<REAL>::computeGreatestCommonDivisor( REAL val1, REAL val2,
                                                           const Num<REAL>& num )
 {
-   auto is_int64_castable = [&num]( REAL val )
+   // checks whether abs( val ) is castable to int64_t, which excludes INT64_MIN
+   // since boost::gcd takes the absolute value internally
+   auto is_int64_abscastable = []( REAL val )
    {
-      return num.isIntegral( val ) && static_cast<int64_t>( val ) == val;
+      return abs( val ) < REAL( std::numeric_limits<int64_t>::max() )
+            && static_cast<int64_t>( val ) == val;
    };
 
    if( num.isZero( val1 ) || num.isZero( val2 ) )
       return 0;
 
    // gcd for integer values
-   if( is_int64_castable( val1 ) && is_int64_castable( val2 ) )
+   if( is_int64_abscastable( val1 ) && is_int64_abscastable( val2 ) )
    {
 #ifndef BOOST_VERSION_NUMBER_PATCH
       return boost::gcd( static_cast<int64_t>( val1 ),
@@ -157,18 +182,18 @@ SimplifyInequalities<REAL>::computeGreatestCommonDivisor( REAL val1, REAL val2,
    // integral, return d
    if( abs( val2 ) < abs( val1 ) )
    {
-      if( is_int64_castable( val1 / val2 ) )
+      if( is_int64_abscastable( val1 / val2 ) )
          return abs( val2 );
    }
    else
    {
-      if( is_int64_castable( val2 / val1 ) )
+      if( is_int64_abscastable( val2 / val1 ) )
          return abs( val1 );
    }
 
    double multiplier = 600;
-   if( is_int64_castable( multiplier * val1 ) &&
-       is_int64_castable( multiplier * val2 ) )
+   if( is_int64_abscastable( multiplier * val1 ) &&
+       is_int64_abscastable( multiplier * val2 ) )
 #ifndef BOOST_VERSION_NUMBER_PATCH
       return boost::gcd( static_cast<int64_t>( val1 * multiplier ),
                          static_cast<int64_t>( val2 * multiplier ) ) /
@@ -257,16 +282,22 @@ SimplifyInequalities<REAL>::simplify(
          resminact -= values[column_index] * ubs[colinds[column_index]];
       }
 
-      // calculate siderest
+      // calculate siderest, i.e., the distance of the side to the multiple of
+      // gcd L - gcd, where L is the multiple the side is rounded to in
+      // perform_simplify_ineq_task(), computed with the same rounding
       if( !rflag.test( RowFlag::kRhsInf ) )
       {
-         siderest = rhs - num.epsFloor( rhs / gcd ) * gcd;
+         // rhs is rounded down to L <= rhs + feastol, hence siderest lies in
+         // [-feastol, gcd - feastol)
+         siderest = rhs - feasFloorToMultiple( rhs, gcd, num );
+         assert( siderest < gcd );
       }
       else
       {
-         siderest = lhs - num.epsFloor( lhs / gcd ) * gcd;
-         if( num.isZero( siderest ) )
-            siderest = gcd;
+         // lhs is rounded up to L >= lhs - feastol, hence siderest lies in
+         // (feastol, gcd + feastol]
+         siderest = lhs - feasCeilToMultiple( lhs, gcd, num ) + gcd;
+         assert( siderest > 0 );
       }
 
       // check if the ordered variables on the right of i are redundant
@@ -309,7 +340,7 @@ SimplifyInequalities<REAL>::execute( const Problem<REAL>& problem,
 
    PresolveStatus result = PresolveStatus::kUnchanged;
 
-#ifndef PAPILO_TBB
+#if ! PAPILO_HAS_TBB
    assert( problemUpdate.getPresolveOptions().runs_sequential() );
 #endif
 
@@ -330,7 +361,7 @@ SimplifyInequalities<REAL>::execute( const Problem<REAL>& problem,
             result = PresolveStatus::kReduced;
       }
    }
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
    else
    {
       Vec<Reductions<REAL>> stored_reductions( nrows );
@@ -427,14 +458,12 @@ SimplifyInequalities<REAL>::perform_simplify_ineq_task(
 
       if( !rflags[row].test( RowFlag::kRhsInf ) && rhs[row] != 0 )
       {
-         new_rhs = num.feasFloor( rhs[row] / greatestCommonDivisor ) *
-                   greatestCommonDivisor;
+         new_rhs = feasFloorToMultiple( rhs[row], greatestCommonDivisor, num );
          rhs_needs_update = new_rhs != rhs[row];
       }
       else if( !rflags[row].test( RowFlag::kLhsInf ) && lhs[row] != 0 )
       {
-         new_lhs = num.feasCeil( lhs[row] / greatestCommonDivisor ) *
-                   greatestCommonDivisor;
+         new_lhs = feasCeilToMultiple( lhs[row], greatestCommonDivisor, num );
          lhs_needs_update = new_lhs != lhs[row];
       }
 
@@ -443,9 +472,14 @@ SimplifyInequalities<REAL>::perform_simplify_ineq_task(
 
       TransactionGuard<REAL> guard{ reductions };
       reductions.lockRow( row );
+      // the reduction relies on the bounds of the deleted columns, which may
+      // be widened by other transactions without modifying the row, e.g., by
+      // merging parallel columns
+      for( const int col : coefficientsThatCanBeDeleted )
+         reductions.lockColBounds( colinds[col] );
       reductions.submit_gcd( row, greatestCommonDivisor );
 
-      for( int col : coefficientsThatCanBeDeleted )
+      for( const int col : coefficientsThatCanBeDeleted )
       {
          reductions.changeMatrixEntry( row, colinds[col], 0 );
          result = PresolveStatus::kReduced;

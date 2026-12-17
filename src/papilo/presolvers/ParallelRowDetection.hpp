@@ -30,7 +30,7 @@
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemUpdate.hpp"
 #include "papilo/misc/Hash.hpp"
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
 #include "papilo/misc/tbb.hpp"
 #endif
 #include <boost/sort/pdqsort/pdqsort.hpp>
@@ -113,7 +113,18 @@ class ParallelRowDetection : public PresolveMethod<REAL>
                         std::unique_ptr<unsigned int[]>& coefhash,
                         std::unique_ptr<int[]>& row, int i );
 
+   // pair of parallel rows contradicting each other (set if infeasible)
+   std::pair<int, int> infeasible_rows{ -1, -1 };
+
  public:
+   /// rows that caused the infeasibility detected in the last call of
+   /// execute(); {-1, -1} if none
+   std::pair<int, int>
+   getInfeasibleRows() const
+   {
+      return infeasible_rows;
+   }
+
    ParallelRowDetection() : PresolveMethod<REAL>()
    {
       this->setName( "parallelrows" );
@@ -128,11 +139,11 @@ class ParallelRowDetection : public PresolveMethod<REAL>
             const Timer& timer, int& reason_of_infeasibility) override;
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class ParallelRowDetection<double>;
-extern template class ParallelRowDetection<Quad>;
-extern template class ParallelRowDetection<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE ParallelRowDetection<double>;
+extern template class PAPILO_EXPORT_TEMPLATE ParallelRowDetection<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE ParallelRowDetection<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 template <typename REAL>
 void
@@ -205,7 +216,7 @@ void
 ParallelRowDetection<REAL>::computeRowHashes(
     const ConstraintMatrix<REAL>& constMatrix, unsigned int* rowhashes )
 {
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
    tbb::parallel_for(
        tbb::blocked_range<int>( 0, constMatrix.getNRows() ),
        [&]( const tbb::blocked_range<int>& r ) {
@@ -244,7 +255,7 @@ ParallelRowDetection<REAL>::computeRowHashes(
 
              rowhashes[i] = hasher.getHash();
           }
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
        } );
 #endif
 }
@@ -290,14 +301,16 @@ ParallelRowDetection<REAL>::execute( const Problem<REAL>& problem,
    const Vec<int>& rowperm = problemUpdate.getRandomRowPerm();
 
    PresolveStatus result = PresolveStatus::kUnchanged;
+   infeasible_rows = { -1, -1 };
 
    // get called less and less over time regardless of success since the
    // presolver can be expensive otherwise
    this->skipRounds( this->getNCalls() );
 
    // lambda mark all reductions except one redundant and update rhs/lhs
-   auto handleRows = [&reductions, &result, &lhs_values, &rhs_values, &rflags,
-                      &num, &constMatrix]( Vec<int> parallel_rows ) {
+   auto handleRows = [this, &reductions, &result, &lhs_values, &rhs_values,
+                      &rflags, &num,
+                      &constMatrix]( const Vec<int>& parallel_rows ) {
       using std::swap;
 
       assert( parallel_rows.size() >= 2 );
@@ -334,6 +347,7 @@ ParallelRowDetection<REAL>::execute( const Problem<REAL>& problem,
             if( !num.isFeasEq( rhs_value, scaled_rhs ) )
             {
                result = PresolveStatus::kInfeasible;
+               infeasible_rows = { remaining_row, parallel_row };
                break;
             }
             if( !num.isGE( abs( coefficient ), abs( coefs2 ) ) )
@@ -353,6 +367,7 @@ ParallelRowDetection<REAL>::execute( const Problem<REAL>& problem,
                 ( ! lhs_infinity && num.isGT( lhs_value, scaled_lhs ) ) )
             {
                result = PresolveStatus::kInfeasible;
+               infeasible_rows = { remaining_row, parallel_row };
                break;
             }
             remaining_row = parallel_row;
@@ -378,6 +393,7 @@ ParallelRowDetection<REAL>::execute( const Problem<REAL>& problem,
                   num.isGT( scaled_lhs, lhs_value ) ) )
             {
                result = PresolveStatus::kInfeasible;
+               infeasible_rows = { remaining_row, parallel_row };
                break;
             }
          }
@@ -396,6 +412,7 @@ ParallelRowDetection<REAL>::execute( const Problem<REAL>& problem,
                   num.isLT( scaled_rhs, lhs_value ) ) )
             {
                result = PresolveStatus::kInfeasible;
+               infeasible_rows = { remaining_row, parallel_row };
                break;
             }
             if( ! num.isGE( abs( coefficient ), abs( coefs2 ) ) )
@@ -497,7 +514,7 @@ ParallelRowDetection<REAL>::execute( const Problem<REAL>& problem,
    std::unique_ptr<unsigned int[]> coefhash{ new unsigned int[nRows] };
    std::unique_ptr<int[]> row{ new int[nRows] };
 
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
    tbb::parallel_invoke(
        [nRows, &row]() {
           for( int i = 0; i < nRows; ++i )

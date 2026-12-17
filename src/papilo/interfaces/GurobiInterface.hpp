@@ -44,6 +44,7 @@ class GurobiInterface : public SolverInterface<REAL>
    GRBEnv* env;
    Solution<REAL> sol;
 
+   PAPILO_NO_EXPORT
    int
    doSetUp( const Problem<REAL>& problem, const Vec<int>& origRowMap,
             const Vec<int>& origColMap )
@@ -128,7 +129,7 @@ class GurobiInterface : public SolverInterface<REAL>
       {
          GRBLinExpr grbLinExpr = 0;
          auto& symmetry = symmetries[i];
-         double lhs;
+         double lhs = 0;
          switch( symmetry.getSymmetryType() )
          {
          case SymmetryType::kXgeY:
@@ -143,11 +144,10 @@ class GurobiInterface : public SolverInterface<REAL>
             break;
          default:
             assert( false );
+            continue;
          }
-
-         if( !consMatrix.getRowFlags()[i].test( RowFlag::kLhsInf ) )
-            model.addConstr( grbLinExpr, GRB_GREATER_EQUAL, lhs,
-                             "symmetry_" + std::to_string(i) );
+         model.addConstr( grbLinExpr, GRB_GREATER_EQUAL, lhs,
+                          "symmetry_" + std::to_string( i ) );
 
          model.update();
       }
@@ -169,6 +169,7 @@ class GurobiInterface : public SolverInterface<REAL>
       return 0;
    }
 
+   PAPILO_NO_EXPORT
    int
    doSetUp( const Problem<REAL>& problem, const Vec<int>& origRowMap,
             const Vec<int>& origColMap, const Components& components,

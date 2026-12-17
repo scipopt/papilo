@@ -90,7 +90,7 @@ class CliqueProbingView
    void
    reset();
 
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
    void
    parallelProbe( const tbb::blocked_range<int>& r, bool& initbounds, Vec<std::pair<int,REAL>>& changed_clique_lbs_inds_vals_thread_local, 
       Vec<std::pair<int,REAL>>& changed_clique_ubs_inds_vals_thread_local, Vec<std::tuple<int,int,REAL,int,REAL>>& sub_candidates_thread_local, bool& subs_initialized,
@@ -367,7 +367,7 @@ class CliqueProbingView
       cliqueEquation = equation;
 
       bool initbounds = false;
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
       tbb::combinable<std::pair<Vec<std::tuple<int,int,REAL,int,REAL>>,bool>> sub_candidates_thread;
       tbb::combinable<std::pair<Vec<std::pair<int,REAL>>,bool>> changed_clique_ubs_inds_vals_initbounds_thread;
       tbb::combinable<std::pair<Vec<std::pair<int,REAL>>,bool>> changed_clique_lbs_inds_vals_initbounds_thread;
@@ -975,11 +975,11 @@ class CliqueProbingView
    int numpropagations = 0;
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class CliqueProbingView<double>;
-extern template class CliqueProbingView<Quad>;
-extern template class CliqueProbingView<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE CliqueProbingView<double>;
+extern template class PAPILO_EXPORT_TEMPLATE CliqueProbingView<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE CliqueProbingView<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 template <typename REAL>
 CliqueProbingView<REAL>::CliqueProbingView( const Problem<REAL>& problem_,

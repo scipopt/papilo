@@ -41,6 +41,7 @@
 #include "papilo/misc/Num.hpp"
 #include "papilo/verification/EmptyCertificate.hpp"
 #include "papilo/verification/VeriPb.hpp"
+#include <cstdint>
 #include <random>
 
 namespace papilo
@@ -121,6 +122,7 @@ class ProblemUpdate
 
  private:
    template <typename... Args>
+   PAPILO_NO_EXPORT
    void
    setColState( int col, Args... flags )
    {
@@ -133,6 +135,7 @@ class ProblemUpdate
    }
 
    template <typename... Args>
+   PAPILO_NO_EXPORT
    void
    setRowState( int row, Args... flags )
    {
@@ -225,15 +228,17 @@ class ProblemUpdate
    void
    markRowRedundant( int row, ArgumentType argument = ArgumentType::kPrimal)
    {
+
       RowFlags& rflags = problem.getRowFlags()[row];
       if( !rflags.test( RowFlag::kRedundant ) )
       {
          redundant_rows.push_back( row );
          ++stats.ndeletedrows;
          rflags.set( RowFlag::kRedundant );
+         postsolve.storeRedundantRow( row );
+         certificate_interface->mark_row_redundant(row, problem, argument);
       }
-      postsolve.storeRedundantRow( row );
-      certificate_interface->mark_row_redundant(row, problem, argument);
+
    }
 
    void
@@ -475,11 +480,11 @@ class ProblemUpdate
    shuffle( boost::random::ranlux24& random_generator, Vec<int>& array );
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class ProblemUpdate<double>;
-extern template class ProblemUpdate<Quad>;
-extern template class ProblemUpdate<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE ProblemUpdate<double>;
+extern template class PAPILO_EXPORT_TEMPLATE ProblemUpdate<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE ProblemUpdate<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 template <typename REAL>
 ProblemUpdate<REAL>::ProblemUpdate(
@@ -937,7 +942,7 @@ ProblemUpdate<REAL>::compress( bool full )
    row_state.resize( problem.getNRows() );
    col_state.resize( problem.getNCols() );
 
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
    tbb::parallel_invoke(
        [this, &mappings, full]() {
           compress_index_vector( mappings.first, random_row_perm );
@@ -1043,7 +1048,7 @@ ProblemUpdate<REAL>::checkChangedActivities()
       if( rflags[r].test( RowFlag::kRedundant ) )
          continue;
 
-      RowStatus st = problem.getRowActivities()[r].checkStatus(
+      const RowStatus st = problem.getRowActivities()[r].checkStatus(
           num, rflags[r], lhs[r], rhs[r] );
 
       switch( st )
@@ -1568,6 +1573,7 @@ ProblemUpdate<REAL>::trivialRowPresolve()
                 __FILE__, __LINE__ );
             return PresolveStatus::kInfeasible;
          }
+         certificate_interface->mark_row_redundant(row, problem);
          rflags[row].set( RowFlag::kRedundant );
          rowsize[row] = -1;
          postsolve.storeRedundantRow( row );
@@ -1589,7 +1595,7 @@ ProblemUpdate<REAL>::trivialRowPresolve()
                                                      rhs[row] );
          switch( st )
          {
-         case RowStatus::kRedundant:
+            case RowStatus::kRedundant:
             markRowRedundant( row );
             break;
          case RowStatus::kRedundantLhs:
@@ -2213,6 +2219,9 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
             int col = reduction.col;
             assert(num.isIntegral(reduction.newval));
             int causing_col = (int) reduction.newval;
+            // column may have been fixed/substituted in the meantime
+            if( problem.getColFlags()[col].test( ColFlag::kInactive ) )
+               break;
             certificate_interface->add_probing_reasoning(false, causing_col, col, problem.getVariableNames(), postsolve.origcol_mapping );
             break;
          }
@@ -2221,6 +2230,9 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
             int causing_col = reduction.col;
             assert(num.isIntegral(reduction.newval));
             int col = (int) reduction.newval;
+            // column may have been fixed/substituted in the meantime
+            if( problem.getColFlags()[col].test( ColFlag::kInactive ) )
+               break;
             certificate_interface->add_probing_reasoning(true, causing_col, col, problem.getVariableNames(), postsolve.origcol_mapping );
             break;
          }
@@ -2541,29 +2553,34 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
             assert( constraintMatrix.getColSizes()[col1] > 0 &&
                     constraintMatrix.getColSizes()[col2] > 0 );
+            assert( !cflags[col2].test( ColFlag::kLbInf, ColFlag::kUbInf ) );
 
+            bool col2_imp_lb_inf;
+            bool col2_imp_ub_inf;
             REAL col2_imp_lb;
             REAL col2_imp_ub;
             if( factor > 0.0 )
             {
-               col2_imp_lb = ( lbs[col1] - offset ) / factor;
-               col2_imp_ub = ( ubs[col1] - offset ) / factor;
+               col2_imp_lb_inf = cflags[col1].test( ColFlag::kLbInf );
+               col2_imp_ub_inf = cflags[col1].test( ColFlag::kUbInf );
+               col2_imp_lb = !col2_imp_lb_inf ? ( lbs[col1] - offset ) / factor : REAL( 0 );
+               col2_imp_ub = !col2_imp_ub_inf ? ( ubs[col1] - offset ) / factor : REAL( 0 );
             }
             else
             {
-               col2_imp_lb = ( ubs[col1] - offset ) / factor;
-               col2_imp_ub = ( lbs[col1] - offset ) / factor;
+               col2_imp_lb_inf = cflags[col1].test( ColFlag::kUbInf );
+               col2_imp_ub_inf = cflags[col1].test( ColFlag::kLbInf );
+               col2_imp_lb = !col2_imp_lb_inf ? ( ubs[col1] - offset ) / factor : REAL( 0 );
+               col2_imp_ub = !col2_imp_ub_inf ? ( lbs[col1] - offset ) / factor : REAL( 0 );
             }
-            if( col2_imp_lb > lbs[col2] )
+            if( !col2_imp_lb_inf && col2_imp_lb > lbs[col2] )
             {
-               if( changeLB( col2, col2_imp_lb ) ==
-                   PresolveStatus::kInfeasible )
+               if( changeLB( col2, col2_imp_lb ) == PresolveStatus::kInfeasible )
                   return ApplyResult::kInfeasible;
             }
-            else if( col2_imp_ub < ubs[col2] )
+            if( !col2_imp_ub_inf && col2_imp_ub < ubs[col2] )
             {
-               if( changeUB( col2, col2_imp_ub ) ==
-                   PresolveStatus::kInfeasible )
+               if( changeUB( col2, col2_imp_ub ) == PresolveStatus::kInfeasible )
                   return ApplyResult::kInfeasible;
             }
 
@@ -3070,17 +3087,14 @@ ProblemUpdate<REAL>::merge_parallel_columns(
 
    newflags.set( ColFlag::kLbInf, ColFlag::kUbInf );
 
-   // in the case that column 1 is not integral the new column
-   // is also not integral regardless of whether column 2 is integral
-   // or not (the necessary conditions must have been checked by the
-   // presolver)
-   if( cflags[col1].test( ColFlag::kIntegral ) )
+   // the new column is only integral if both columns are integral
+   if( col1int || col2int )
    {
+      if( col1int && col2int )
+         newflags.set( ColFlag::kIntegral );
+
       --problem.getNumIntegralCols();
-      newflags.set( ColFlag::kIntegral );
    }
-   else if( cflags[col2].test( ColFlag::kIntegral ) )
-      --problem.getNumIntegralCols();
    else
       --problem.getNumContinuousCols();
 

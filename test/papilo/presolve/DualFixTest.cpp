@@ -27,6 +27,7 @@
 #include "papilo/core/PresolveMethod.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemBuilder.hpp"
+#include "papilo/core/postsolve/Postsolve.hpp"
 
 using namespace papilo;
 
@@ -96,8 +97,15 @@ TEST_CASE( "dual-fix-happy-path", "[presolve]" )
    REQUIRE( reductions.getReduction( 0 ).row == papilo::ColReduction::LOCKED );
    REQUIRE( reductions.getReduction( 0 ).newval == 0 );
    REQUIRE( reductions.getReduction( 1 ).col == 0 );
-   REQUIRE( reductions.getReduction( 1 ).row == papilo::ColReduction::FIXED );
-   REQUIRE( reductions.getReduction( 1 ).newval == 1 );
+   REQUIRE( reductions.getReduction( 1 ).row ==
+            papilo::ColReduction::BOUNDS_LOCKED );
+   REQUIRE( reductions.getReduction( 2 ).col == papilo::RowReduction::LOCKED );
+   REQUIRE( reductions.getReduction( 2 ).row == 0 );
+   REQUIRE( reductions.getReduction( 3 ).col == papilo::RowReduction::LOCKED );
+   REQUIRE( reductions.getReduction( 3 ).row == 2 );
+   REQUIRE( reductions.getReduction( 4 ).col == 0 );
+   REQUIRE( reductions.getReduction( 4 ).row == papilo::ColReduction::FIXED );
+   REQUIRE( reductions.getReduction( 4 ).newval == 1 );
 }
 
 TEST_CASE( "dual-fix-no-dual-substitution-for-lp", "[presolve]" )
@@ -333,29 +341,59 @@ int cause = -1;
    REQUIRE( reductions.getReduction( 0 ).col == 0 );
    REQUIRE( reductions.getReduction( 0 ).newval == 0 );
 
+   REQUIRE( reductions.getReduction( 1 ).row ==
+            papilo::ColReduction::BOUNDS_LOCKED );
+   REQUIRE( reductions.getReduction( 1 ).col == 0 );
+
    for( int i = 0; i < 3; i++ )
    {
-      REQUIRE( reductions.getReduction( 1 + i ).col ==
+      REQUIRE( reductions.getReduction( 2 + i ).col ==
                papilo::RowReduction::LOCKED );
-      REQUIRE( reductions.getReduction( 1 + i ).row == i );
-      REQUIRE( reductions.getReduction( 1 + i ).newval == 0 );
+      REQUIRE( reductions.getReduction( 2 + i ).row == i );
+      REQUIRE( reductions.getReduction( 2 + i ).newval == 0 );
    }
 
    for( int i = 0; i < 3; ++i )
    {
-      REQUIRE( reductions.getReduction( 4 + i ).col ==
+      REQUIRE( reductions.getReduction( 5 + i ).col ==
                papilo::RowReduction::REDUNDANT );
-      REQUIRE( reductions.getReduction( 4 + i ).row == i );
-      REQUIRE( reductions.getReduction( 4 + i ).newval == 0 );
+      REQUIRE( reductions.getReduction( 5 + i ).row == i );
+      REQUIRE( reductions.getReduction( 5 + i ).newval == 0 );
    }
 
-   REQUIRE( reductions.getReduction( 7 ).col == 0 );
-   REQUIRE( reductions.getReduction( 7 ).row ==
+   REQUIRE( reductions.getReduction( 8 ).col == 0 );
+   REQUIRE( reductions.getReduction( 8 ).row ==
             papilo::ColReduction::FIXED_INFINITY );
-   REQUIRE( reductions.getReduction( 7 ).newval == -1 );
+   REQUIRE( reductions.getReduction( 8 ).newval == -1 );
 
    REQUIRE( reductions.getTransactions()[0].start == 0 );
-   REQUIRE( reductions.getTransactions()[0].end == 8 );
+   REQUIRE( reductions.getTransactions()[0].end == 9 );
+}
+
+TEST_CASE( "dual-fix-infinity-postsolve-primal-with-basis-flag", "[presolve]" )
+{
+   // x is fixed at minus infinity, which makes its three rows redundant, and
+   // postsolve sets x = min( 5, 8 - y, -4 - z, 6 + 2y + z ) = -9 for y = z = -5.
+   // Only the primal solution is postsolved, so the basis vectors are not sized
+   // and the basis flags set by the caller have to be ignored.
+   Num<double> num{};
+   Message msg{};
+   Problem<double> problem = setupMatrixForDualFixInfinity();
+   PostsolveStorage<double> storage{ problem, num, PresolveOptions{} };
+   storage.storeFixedInfCol( 0, -1, 5.0, false, problem );
+
+   Solution<double> reduced_solution{ Vec<double>{ 0, -5, -5 } };
+   reduced_solution.basisAvailabe = true;
+   Solution<double> original_solution{};
+   original_solution.basisAvailabe = true;
+   Postsolve<double> postsolve{ msg, num };
+   auto status = postsolve.undo( reduced_solution, original_solution, storage );
+   REQUIRE( ( status == PostsolveStatus::kOk ) );
+   REQUIRE( !original_solution.basisAvailabe );
+   REQUIRE( original_solution.primal.size() == 3 );
+   REQUIRE( original_solution.primal[0] == Catch::Approx( -9 ) );
+   REQUIRE( original_solution.primal[1] == -5 );
+   REQUIRE( original_solution.primal[2] == -5 );
 }
 
 Problem<double>

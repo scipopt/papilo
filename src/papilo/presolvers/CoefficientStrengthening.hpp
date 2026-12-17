@@ -36,6 +36,8 @@ namespace papilo
 template <typename REAL>
 class CoefficientStrengthening : public PresolveMethod<REAL>
 {
+   double mincoefimprovement = 1e-6;
+
  public:
    CoefficientStrengthening() : PresolveMethod<REAL>()
    {
@@ -45,6 +47,16 @@ class CoefficientStrengthening : public PresolveMethod<REAL>
       this->setArgument( ArgumentType::kSaturation );
    }
 
+   void
+   addPresolverParams( ParameterSet& paramSet ) override
+   {
+      paramSet.addParameter(
+          "coefftightening.mincoefimprovement",
+          "minimal absolute decrease of a coefficient such that coefficient "
+          "strengthening is applied",
+          mincoefimprovement, 0.0, std::numeric_limits<double>::max() );
+   }
+
    PresolveStatus
    execute( const Problem<REAL>& problem,
             const ProblemUpdate<REAL>& problemUpdate,
@@ -52,6 +64,7 @@ class CoefficientStrengthening : public PresolveMethod<REAL>
             const Timer& timer, int& reason_of_infeasibility) override;
 
  private:
+   PAPILO_NO_EXPORT
    PresolveStatus
    perform_coefficient_tightening(
        const Num<REAL>& num, const VariableDomains<REAL>& domains,
@@ -59,14 +72,15 @@ class CoefficientStrengthening : public PresolveMethod<REAL>
        const ConstraintMatrix<REAL>& constMatrix, const Vec<REAL>& lhs_values,
        const Vec<REAL>& rhs_values, const Vec<RowFlags>& rflags,
        const Vec<ColFlags>& cflags, Reductions<REAL>& reductions,
-       Vec<std::pair<REAL, int>>& integerCoefficients ) const;
+       Vec<std::pair<REAL, int>>& integerCoefficients,
+       const REAL& min_coef_improvement ) const;
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class CoefficientStrengthening<double>;
-extern template class CoefficientStrengthening<Quad>;
-extern template class CoefficientStrengthening<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE CoefficientStrengthening<double>;
+extern template class PAPILO_EXPORT_TEMPLATE CoefficientStrengthening<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE CoefficientStrengthening<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 template <typename REAL>
 PresolveStatus
@@ -88,7 +102,11 @@ CoefficientStrengthening<REAL>::execute( const Problem<REAL>& problem,
 
    PresolveStatus result = PresolveStatus::kUnchanged;
 
-#ifndef PAPILO_TBB
+   // coefficients are only tightened if their absolute value decreases by
+   // more than this amount
+   const REAL min_coef_improvement = REAL( mincoefimprovement );
+
+#if ! PAPILO_HAS_TBB
    assert( problemUpdate.getPresolveOptions().runs_sequential() );
 #endif
 
@@ -103,11 +121,12 @@ CoefficientStrengthening<REAL>::execute( const Problem<REAL>& problem,
          if( perform_coefficient_tightening(
                  num, domains, activities, i, constMatrix, lhs_values,
                  rhs_values, rflags, cflags, reductions,
-                 integerCoefficients ) == PresolveStatus::kReduced )
+                 integerCoefficients,
+                 min_coef_improvement ) == PresolveStatus::kReduced )
             result = PresolveStatus::kReduced;
       }
    }
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
    else
    {
       Vec<Reductions<REAL>> stored_reductions( changedActivities.size() );
@@ -120,7 +139,8 @@ CoefficientStrengthening<REAL>::execute( const Problem<REAL>& problem,
                 if( perform_coefficient_tightening(
                         num, domains, activities, changedActivities[j],
                         constMatrix, lhs_values, rhs_values, rflags, cflags,
-                        stored_reductions[j], integerCoefficients ) == PresolveStatus::kReduced )
+                        stored_reductions[j], integerCoefficients,
+                        min_coef_improvement ) == PresolveStatus::kReduced )
                    result = PresolveStatus::kReduced;
              }
           } );
@@ -160,7 +180,8 @@ CoefficientStrengthening<REAL>::perform_coefficient_tightening(
     const ConstraintMatrix<REAL>& constMatrix, const Vec<REAL>& lhs_values,
     const Vec<REAL>& rhs_values, const Vec<RowFlags>& rflags,
     const Vec<ColFlags>& cflags, Reductions<REAL>& reductions,
-    Vec<std::pair<REAL, int>>& integerCoefficients ) const
+    Vec<std::pair<REAL, int>>& integerCoefficients,
+    const REAL& min_coef_improvement ) const
 {
    auto rowCoefficients = constMatrix.getRowCoefficients( changed_activity );
    const REAL* coefficients = rowCoefficients.getValues();
@@ -222,7 +243,7 @@ CoefficientStrengthening<REAL>::perform_coefficient_tightening(
           cflags[coefindices[k]].test( ColFlag::kFixed ) )
          continue;
 
-      if( num.isFeasGE( newabscoef, abs( coefficients[k] ) ) )
+      if( abs( coefficients[k] ) - newabscoef <= min_coef_improvement )
          continue;
 
       integerCoefficients.emplace_back( coefficients[k] * scale,
@@ -239,13 +260,8 @@ CoefficientStrengthening<REAL>::perform_coefficient_tightening(
    {
       assert( domains.flags[intCoef.second].test( ColFlag::kLbInf ) ||
               domains.flags[intCoef.second].test( ColFlag::kUbInf ) ||
-              domains.lower_bounds[intCoef.second] !=
-                  domains.upper_bounds[intCoef.second] );
-      assert( domains.flags[intCoef.second].test( ColFlag::kLbInf ) ||
-              domains.flags[intCoef.second].test( ColFlag::kUbInf ) ||
-              domains.upper_bounds[intCoef.second] -
-                      domains.lower_bounds[intCoef.second] >=
-                  1.0 );
+            num.isGE(domains.upper_bounds[intCoef.second] -
+            domains.lower_bounds[intCoef.second], 1.0 ) );
       assert( newabscoef < abs( intCoef.first ) );
 
       if( intCoef.first < REAL{ 0 } )

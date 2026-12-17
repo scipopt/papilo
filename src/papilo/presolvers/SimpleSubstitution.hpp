@@ -31,6 +31,7 @@
 #include "papilo/core/ProblemUpdate.hpp"
 #include "papilo/misc/Num.hpp"
 #include "papilo/misc/fmt.hpp"
+#include <boost/multiprecision/cpp_int.hpp>
 #if BOOST_VERSION >= 107000
 #include <boost/integer/extended_euclidean.hpp>
 #else
@@ -63,12 +64,15 @@ class SimpleSubstitution : public PresolveMethod<REAL>
 
 
  private:
+   PAPILO_NO_EXPORT
    bool
    isConstraintsFeasibleWithGivenBounds(
        const Num<REAL>& num, const Vec<REAL>& lower_bounds,
-       const Vec<REAL>& upper_bounds, const REAL* vals, REAL rhs, int subst,
-       int stay, const boost::integer::euclidean_result_t<int64_t>& res ) const;
+       const Vec<REAL>& upper_bounds, const REAL* vals, const int* inds,
+       REAL rhs, int subst, int stay,
+       const boost::integer::euclidean_result_t<int64_t>& res ) const;
 
+   PAPILO_NO_EXPORT
    PresolveStatus
    perform_simple_substitution_step(
        const ProblemUpdate<REAL>& problemUpdate, const Num<REAL>& num,
@@ -79,11 +83,11 @@ class SimpleSubstitution : public PresolveMethod<REAL>
        const Vec<RowFlags>& rflags, const Vec<int>& rowperm, int k );
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class SimpleSubstitution<double>;
-extern template class SimpleSubstitution<Quad>;
-extern template class SimpleSubstitution<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE SimpleSubstitution<double>;
+extern template class PAPILO_EXPORT_TEMPLATE SimpleSubstitution<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE SimpleSubstitution<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 template <typename REAL>
 PresolveStatus
@@ -109,7 +113,7 @@ SimpleSubstitution<REAL>::execute( const Problem<REAL>& problem,
 
    PresolveStatus result = PresolveStatus::kUnchanged;
 
-#ifndef PAPILO_TBB
+#if ! PAPILO_HAS_TBB
    assert( problemUpdate.getPresolveOptions().runs_sequential() );
 #endif
 
@@ -130,7 +134,7 @@ SimpleSubstitution<REAL>::execute( const Problem<REAL>& problem,
             return PresolveStatus::kInfeasible;
       }
    }
-#ifdef PAPILO_TBB
+#if PAPILO_HAS_TBB
    else
    {
       PresolveStatus infeasible = PresolveStatus::kUnchanged;
@@ -263,7 +267,8 @@ SimpleSubstitution<REAL>::perform_simple_substitution_step(
             normalized_vals[1] /= res.gcd;
             res.gcd = 1;
             if( !isConstraintsFeasibleWithGivenBounds(
-                    num, lower_bounds, upper_bounds, normalized_vals, normalized_rhs, subst, stay, res ) )
+                    num, lower_bounds, upper_bounds, normalized_vals, inds,
+                    normalized_rhs, subst, stay, res ) )
                return PresolveStatus::kInfeasible;
             else
                return PresolveStatus::kUnchanged;
@@ -345,7 +350,7 @@ SimpleSubstitution<REAL>::perform_simple_substitution_step(
 
 /**
  * check if the aggregated variable y of the equation a1 x1 + a2 x2 = b is within its bounds.
- * 1. generate a solution (s, t) for s a1 + t a2 = gcd(a1, a2)
+ * 1. generate a solution (s, t) for s a1 + t a2 = b with |s| <= |a2| / 2
  * 2. substitute variable x1 = -a2 y + s and x2 = a1 y + t
  * 3. check bounds of y
  *
@@ -356,24 +361,44 @@ template <typename REAL>
 bool
 SimpleSubstitution<REAL>::isConstraintsFeasibleWithGivenBounds(
     const Num<REAL>& num, const Vec<REAL>& lower_bounds,
-    const Vec<REAL>& upper_bounds, const REAL* vals, REAL rhs, int subst,
-    int stay, const boost::integer::euclidean_result_t<int64_t>& res ) const
+    const Vec<REAL>& upper_bounds, const REAL* vals, const int* inds,
+    REAL rhs, int subst, int stay,
+    const boost::integer::euclidean_result_t<int64_t>& res ) const
 {
    assert( num.round( vals[0] ) == vals[0] );
    assert( num.round( vals[1] ) == vals[1] );
    assert( num.round( rhs ) == rhs );
-   assert( abs( vals[stay] ) * res.x + abs( vals[subst] ) * res.y == 1 );
-   REAL s = res.x * (vals[stay] < 0 ? -rhs : rhs);
-   REAL t = res.y * (vals[subst] < 0 ? -rhs : rhs);
+   using boost::multiprecision::int128_t;
+   const int128_t a_stay = static_cast<int64_t>( vals[stay] );
+   const int128_t a_subst = static_cast<int64_t>( vals[subst] );
+   const int128_t b = static_cast<int64_t>( rhs );
+   const int128_t m = a_subst < 0 ? int128_t( -a_subst ) : a_subst;
+   assert( ( a_stay < 0 ? int128_t( -a_stay ) : a_stay ) * res.x + m * res.y == 1 );
+
+   // res.x * rhs can be too large to be represented exactly: reduce it modulo |a_subst|,
+   // which yields another solution of a_stay * s + a_subst * t = rhs
+   int128_t s_int = ( int128_t( res.x ) % m ) * ( b % m ) % m;
+   if( a_stay < 0 )
+      s_int = -s_int;
+   if( 2 * s_int > m )
+      s_int -= m;
+   else if( -2 * s_int > m )
+      s_int += m;
+   const int128_t t_int = ( b - a_stay * s_int ) / a_subst;
+   assert( a_stay * s_int + a_subst * t_int == b );
+
+   REAL s = REAL( static_cast<int64_t>( s_int ) );
+   REAL t = REAL( static_cast<int64_t>( t_int ) );
    assert( num.round( s ) == s );
    assert( num.round( t ) == t );
 
-   REAL ub_sol_y = ( t - lower_bounds[subst] ) / vals[stay];
-   REAL lb_sol_y = ( t - upper_bounds[subst] ) / vals[stay];
+   // subst and stay are positions in the row; the bounds are indexed by column
+   REAL ub_sol_y = ( t - lower_bounds[inds[subst]] ) / vals[stay];
+   REAL lb_sol_y = ( t - upper_bounds[inds[subst]] ) / vals[stay];
    if( vals[stay] < 0 )
       std::swap( ub_sol_y, lb_sol_y );
-   REAL ub_sol_x = ( upper_bounds[stay] - s ) / vals[subst];
-   REAL lb_sol_x = ( lower_bounds[stay] - s ) / vals[subst];
+   REAL ub_sol_x = ( upper_bounds[inds[stay]] - s ) / vals[subst];
+   REAL lb_sol_x = ( lower_bounds[inds[stay]] - s ) / vals[subst];
    if( vals[subst] < 0 )
       std::swap( ub_sol_x, lb_sol_x );
 

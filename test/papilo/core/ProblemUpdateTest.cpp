@@ -121,6 +121,25 @@ TEST_CASE( "trivial-presolve-singleton-row-pt-2", "[core]" )
    REQUIRE( problemUpdate.getSingletonCols().size() == 2 );
 }
 
+TEST_CASE( "substitute-variable-in-objective-updates-offset", "[core]" )
+{
+   // min 3x + y  s.t.  2x + y = 4; substituting x = 2 - y/2 yields 6 - y/2
+   ProblemBuilder<double> builder;
+   builder.setNumRows( 1 );
+   builder.setNumCols( 2 );
+   builder.setObjAll( { 3.0, 1.0 } );
+   builder.setColLbAll( { 0.0, 0.0 } );
+   builder.setColUbAll( { 10.0, 10.0 } );
+   builder.setRowLhs( 0, 4.0 );
+   builder.setRowRhs( 0, 4.0 );
+   builder.addEntryAll( { { 0, 0, 2.0 }, { 0, 1, 1.0 } } );
+   Problem<double> problem = builder.build();
+   problem.substituteVarInObj( Num<double>{}, 0, 0 );
+   REQUIRE( problem.getObjective().coefficients[0] == 0.0 );
+   REQUIRE( problem.getObjective().coefficients[1] == -0.5 );
+   REQUIRE( problem.getObjective().offset == 6.0 );
+}
+
 TEST_CASE( "clique-detection-1", "[core]") {
    Vec<std::tuple<int, int, double>> entries{
       // x + y - z <= 1, z in [-1,1]

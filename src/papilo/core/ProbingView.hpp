@@ -235,11 +235,11 @@ private:
    int64_t amountofwork;
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class ProbingView<double>;
-extern template class ProbingView<Quad>;
-extern template class ProbingView<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE ProbingView<double>;
+extern template class PAPILO_EXPORT_TEMPLATE ProbingView<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE ProbingView<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 template <typename REAL>
 ProbingView<REAL>::ProbingView( const Problem<REAL>& problem_,
@@ -617,7 +617,7 @@ ProbingView<REAL>::analyzeImplications()
          assert( c < 0 || probing_lower_bounds[col] > orig_lbs[col] );
 
          boundChanges.emplace_back(
-             ProbingBoundChg<REAL>( false, col, probing_lower_bounds[col], -1 ) );
+             ProbingBoundChg<REAL>( false, col, probing_lower_bounds[col], probingCol ) );
       }
 
       for( int c : changed_ubs )
@@ -633,7 +633,7 @@ ProbingView<REAL>::analyzeImplications()
          assert( c < 0 || probing_upper_bounds[col] < orig_ubs[col] );
 
          boundChanges.emplace_back(
-             ProbingBoundChg<REAL>( true, col, probing_upper_bounds[col], -1 ) );
+             ProbingBoundChg<REAL>( true, col, probing_upper_bounds[col], probingCol ) );
       }
 
       return false;
@@ -674,8 +674,8 @@ ProbingView<REAL>::analyzeImplications()
       // the other value as bound change
       if( infeasible )
       {
-         boundChanges.emplace_back( boundChg );
-
+         boundChanges.emplace_back( ProbingBoundChg<REAL>(
+             boundChg.upper, boundChg.col, boundChg.bound, probingCol ) );
          continue;
       }
 
@@ -707,16 +707,13 @@ ProbingView<REAL>::analyzeImplications()
          int col2 = probingCol;
          REAL scale = onefixval - zerofixval;
 
-         // in case both columns are binary, we keep the one whith the
-         // smaller index
-         if( col1 < col2 && abs( scale ) == 1 &&
-             ( zerofixval == 1 || zerofixval == 0 ) &&
+         // in case both columns are binary, we keep the one with the smaller index;
+         // swapping is only valid for the fixed values (0, 1) and (1, 0) since the substitution is only self-inverse in these cases
+         if( col1 < col2 && abs( scale ) == 1 && zerofixval + onefixval == 1 &&
              probing_domain_flags[col1].test( ColFlag::kIntegral ) )
             std::swap( col1, col2 );
 
-         // add the corresponding substitution.
-         substitutions.emplace_back(
-             ProbingSubstitution<REAL>( col1, scale, col2, zerofixval ) );
+         substitutions.emplace_back( ProbingSubstitution<REAL>( col1, scale, col2, zerofixval ) );
       }
       else if( boundChg.upper &&
                !probing_domain_flags[boundChg.col].test( ColFlag::kUbInf ) &&

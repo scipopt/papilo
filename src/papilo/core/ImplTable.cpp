@@ -28,6 +28,7 @@
 namespace papilo
 {
 
+#ifndef PAPILO_HEADER_ONLY
 template class ImplTable<double>;
 template class ImplTable<Quad>;
 template class ImplTable<Rational>;
@@ -35,5 +36,6 @@ template class ImplTable<Rational>;
 template class Implication<double>;
 template class Implication<Quad>;
 template class Implication<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 } // namespace papilo
