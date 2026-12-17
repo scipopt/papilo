@@ -450,8 +450,8 @@ CliqueMerging<REAL>::execute( const Problem<REAL>& problem,
 template<typename REAL>
 bool
 CliqueMerging<REAL>::is_clique(const Problem<REAL> &problem, int row, const Num<REAL> &num) {
-   auto matrix = problem.getConstraintMatrix();
-   auto variable_domains = problem.getVariableDomains();
+   const auto& matrix = problem.getConstraintMatrix();
+   const auto& variable_domains = problem.getVariableDomains();
    const RowFlags rowFlag = matrix.getRowFlags()[row];
    bool rhsClique = true;
    bool lhsClique = true;
