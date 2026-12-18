@@ -1739,6 +1739,41 @@ ProblemUpdate<REAL>::removeSingletonRow( int row )
    const bool isLhsInfinity = rflags[row].test( RowFlag::kLhsInf );
    const bool isRhsInfinity = rflags[row].test( RowFlag::kRhsInf );
 
+   // Computes the bound of the column implied by the given side of the row.
+   // Bounds of integral columns are rounded w.r.t. the feasibility tolerance of
+   // the column, but the resulting violation of the row is scaled by val. Hence,
+   // check if the row is redundant for the rounded bound. If not, apply
+   // coefficient tightening to a local copy of the row and derive the bound from
+   // the tightened row. The matrix is not modified since the row is removed.
+   auto implied_bound = [&]( const REAL& side, bool is_lower ) {
+      if( num.isZero( side ) )
+         return REAL{ 0.0 };
+      const REAL bound = side / val;
+      if( !problem.getColFlags()[col].test( ColFlag::kIntegral,
+                                            ColFlag::kImplInt ) )
+         return bound;
+      const REAL rounded =
+          is_lower ? num.feasCeil( bound ) : num.feasFloor( bound );
+      const bool relaxed = is_lower ? rounded < bound : rounded > bound;
+      const REAL activity = rounded * val;
+      // ignore pure round-off errors for sides of large magnitude; isSafeEq is
+      // always true for exact arithmetic
+      const bool roundoff = num_traits<REAL>::is_floating_point &&
+                            num.isSafeEq( activity, side );
+      if( !relaxed || roundoff || num.isFeasEq( activity, side ) )
+         return rounded;
+
+      // moving the column by one from the rounded bound satisfies the row, so
+      // the coefficient only needs to be large enough to close the gap:
+      //   val'  := gap (lower bound) or -gap (upper bound)
+      //   side' := side - ( val - val' ) * rounded
+      const REAL gap = side - activity;
+      const REAL newval = is_lower ? gap : REAL( -gap );
+      const REAL newside = gap + newval * rounded;
+      // the quotient is integral except for round-off errors
+      return REAL( floor( REAL( newside / newval + REAL{ 0.5 } ) ) );
+   };
+
    // TODO: we could perform an actual division rhs / val
    // and compare to the bounds of the column. This could be numerically safer.
    // It would mean that we do not claim infeasibility if the variable is unbounded.
@@ -1765,20 +1800,14 @@ ProblemUpdate<REAL>::removeSingletonRow( int row )
             {
                if( !isLhsInfinity )
                {
-                  REAL fixed_val = lhs / val;
-                  if( num.isZero( lhs ) )
-                     fixed_val = 0.0;
                   postsolve.storeSavedRow( row, rowvec, lhs, rhs, rflags[row] );
-                  status = changeUB( col, fixed_val );
+                  status = changeUB( col, implied_bound( lhs, false ) );
                }
 
                if( !isRhsInfinity && status != PresolveStatus::kInfeasible )
                {
-                  REAL fixed_val = rhs / val;
-                  if( num.isZero( rhs ) )
-                     fixed_val = 0.0;
                   postsolve.storeSavedRow( row, rowvec, lhs, rhs, rflags[row] );
-                  status = changeLB( col, fixed_val );
+                  status = changeLB( col, implied_bound( rhs, true ) );
                }
             }
             else
@@ -1786,20 +1815,14 @@ ProblemUpdate<REAL>::removeSingletonRow( int row )
                assert( val > 0 );
                if( !isLhsInfinity )
                {
-                  REAL fixed_val = lhs / val;
-                  if( num.isZero( lhs ) )
-                     fixed_val = 0.0;
                   postsolve.storeSavedRow( row, rowvec, lhs, rhs, rflags[row] );
-                  status = changeLB( col, fixed_val );
+                  status = changeLB( col, implied_bound( lhs, true ) );
                }
 
                if( !isRhsInfinity && status != PresolveStatus::kInfeasible )
                {
-                  REAL fixed_val = rhs / val;
-                  if( num.isZero( rhs ) )
-                     fixed_val = 0.0;
                   postsolve.storeSavedRow( row, rowvec, lhs, rhs, rflags[row] );
-                  status = changeUB( col, fixed_val );
+                  status = changeUB( col, implied_bound( rhs, false ) );
                }
             }
          }
