@@ -86,6 +86,7 @@ set(unit_tests
         "trivial-presolve-empty-row"
         "trivial-presolve-singleton-row"
         "trivial-presolve-singleton-row-pt-2"
+        "trivial-presolve-objective-round-off"
         "clique-row-flag-detection1"
         "clique-row-flag-detection2"
         "clique-row-flag-detection3"

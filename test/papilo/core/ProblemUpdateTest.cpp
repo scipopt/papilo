@@ -118,6 +118,63 @@ TEST_CASE( "trivial-presolve-singleton-row-pt-2", "[core]" )
    REQUIRE( problemUpdate.getSingletonCols().size() == 2 );
 }
 
+TEST_CASE( "trivial-presolve-objective-round-off", "[core]" )
+{
+   const double inf = std::numeric_limits<double>::infinity();
+   double obj = 0.0;
+   bool fixed = false;
+   // min x + objy * y  s.t.  x + coefy * y >= 1, x >= 0, lby <= y <= uby
+   auto presolve = [&]( double objy, double coefy, double lby, double uby,
+                        int dualreds ) {
+      ProblemBuilder<double> builder;
+      builder.setNumRows( 1 );
+      builder.setNumCols( 2 );
+      builder.setObjAll( { 1.0, objy } );
+      builder.setColLbAll( { 0.0, lby } );
+      builder.setColUbAll( { inf, uby } );
+      builder.setColLbInf( 1, lby == -inf );
+      builder.setColUbInf( 0, true );
+      builder.setColUbInf( 1, uby == inf );
+      builder.setRowLhs( 0, 1.0 );
+      builder.setRowRhsInf( 0, true );
+      builder.addEntryAll( { { 0, 0, 1.0 }, { 0, 1, coefy } } );
+      Problem<double> problem = builder.build();
+      problem.recomputeAllActivities();
+
+      Num<double> num{};
+      Message msg{};
+      Statistics statistics{};
+      PresolveOptions presolveOptions{};
+      presolveOptions.dualreds = dualreds;
+      PostsolveStorage<double> postsolve{ problem, num, presolveOptions };
+      ProblemUpdate<double> problemUpdate{ problem, postsolve, statistics,
+                                           presolveOptions, num, msg };
+      PresolveStatus status = problemUpdate.trivialPresolve();
+      obj = problem.getObjective().coefficients[1];
+      fixed = problem.getColFlags()[1].test( ColFlag::kFixed );
+      return status;
+   };
+
+   // round-off errors must not be interpreted as an improving direction
+   REQUIRE( presolve( -5.5e-17, 1.0, 0.0, inf, 2 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( obj == 0.0 );
+   REQUIRE( presolve( 5.5e-17, -1.0, -inf, 0.0, 2 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( obj == 0.0 );
+
+   // if only weak dual reductions are allowed, columns with zero objective must
+   // not be fixed
+   REQUIRE( presolve( -5.5e-17, 1.0, 0.0, 5.0, 1 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( !fixed );
+
+   // coefficients larger than epsilon are kept
+   REQUIRE( presolve( -1e-6, 1.0, 0.0, inf, 2 ) ==
+            PresolveStatus::kUnbndOrInfeas );
+   REQUIRE( obj == -1e-6 );
+}
+
 TEST_CASE( "clique-row-flag-detection1", "[core]" )
 {
    Num<double> num{};
