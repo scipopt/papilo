@@ -315,6 +315,13 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    int current_badge_start = 0;
 
    const int64_t nnz = consMatrix.getNnz();
+   /* TODO: The current batching based on extrawork is not ideal.
+    * If probing is very successful in the beginning, it can end up accepting
+    * huge batches of probing variables, since the work limit is only checked
+    * between batches. Without a time limit this can lead to extremely long
+    * runtimes, which is currently only mitigated by a fixed limit on the total
+    * extra work.
+    */
    int64_t working_limit = 2 * nnz;
    int64_t remaining_extrawork = DEFAULT_MAX_EXTRAWORK_FACTOR * nnz;
    int initial_badge_limit = 0.1 * working_limit;
