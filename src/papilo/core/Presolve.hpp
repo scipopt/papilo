@@ -43,6 +43,7 @@
 #endif
 #include "papilo/misc/Vec.hpp"
 #include "papilo/presolvers/CliqueMerging.hpp"
+#include "papilo/presolvers/CliqueStrengthening.hpp"
 #include "papilo/presolvers/CoefficientStrengthening.hpp"
 #include "papilo/presolvers/ConstraintPropagation.hpp"
 #include "papilo/presolvers/DominatedCols.hpp"
@@ -112,6 +113,7 @@ class Presolve
       addPresolveMethod( uptr( new SimplifyInequalities<REAL>() ) );
       addPresolveMethod( uptr( new SimpleSubstitution<REAL>() ) );
       addPresolveMethod( uptr( new CliqueMerging<REAL>() ) );
+      addPresolveMethod( uptr( new CliqueStrengthening<REAL>() ) );
 
       //exhaustive presolvers
       addPresolveMethod( uptr( new ImplIntDetection<REAL>() ) );
@@ -1215,6 +1217,10 @@ Presolve<REAL>::applyReductions( int p, const Reductions<REAL>& reductions_,
    const auto& reds = reductions_.getReductions();
 
    msg.detailed( "Presolver {} applying \n", presolvers[p]->getName() );
+
+   // make space for the new matrix entries of all transactions at once
+   probUpdate.makeSpaceForNewEntries( reds.data(), reds.data() + reds.size(),
+                                      true );
 
    auto argument = presolvers[p]->getArgument();
    for( const auto& transaction : reductions_.getTransactions() )

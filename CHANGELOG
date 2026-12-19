@@ -2,9 +2,15 @@
 
 @section RN303 PaPILO 3.0.3
 
+Features
+--------
+
+- CliqueStrengthening: new presolver (disabled by default) that builds a conflict graph from all rows, including complemented binaries, extends each clique row greedily by binaries that conflict with all of its binaries, and removes the clique rows contained in an extended row
+
 Fixed bugs
 ----------
 
+- ProblemUpdate: make space in the matrix for the new entries of the transactions of a presolver before they are applied, by shifting rows or else by reallocating the storage, to avoid partially applied transactions that are reported as rejected
 - SimplifyInequalities: exclude int64_t boundaries from gcd calculation to avoid type exception
 - SingletonStuffing: add infeasibility check for integral equations before substituting a singleton integral column
 - DualFix: lock column bounds and rows when fixing a column to avoid fixing to a bound that was changed by another presolver in the same round (#99)
