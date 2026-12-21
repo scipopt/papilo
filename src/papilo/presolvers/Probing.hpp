@@ -48,6 +48,9 @@ namespace papilo
 {
 
 const static int DEFAULT_MAX_BADGE_SIZE = -1;
+/// the extra work granted for successful probing is limited to this multiple of
+/// the number of nonzeros per call
+const static int DEFAULT_MAX_EXTRAWORK_FACTOR = 98;
 
 template <typename REAL>
 class Probing : public PresolveMethod<REAL>
@@ -908,7 +911,16 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
    int current_badge_start = 0;
    amountofwork = 0;
 
-   int64_t working_limit = consMatrix.getNnz() * 2;
+   const int64_t nnz = consMatrix.getNnz();
+   /* TODO: The current batching based on extrawork is not ideal.
+    * If probing is very successful in the beginning, it can end up accepting
+    * huge batches of probing variables, since the work limit is only checked
+    * between batches. Without a time limit this can lead to extremely long
+    * runtimes, which is currently only mitigated by a fixed limit on the total
+    * extra work.
+    */
+   int64_t working_limit = 2 * nnz;
+   int64_t remaining_extrawork = DEFAULT_MAX_EXTRAWORK_FACTOR * nnz;
    int initial_badge_limit = 0.1 * working_limit;
 
    const int nprobingcands = static_cast<int>( probing_cands.size() );
@@ -1161,6 +1173,11 @@ Probing<REAL>::execute( const Problem<REAL>& problem,
       int64_t extrawork =
           ( ( 0.1 * ( nfixings + nsubstitutions ) + 0.01 * nboundchgs ) *
             consMatrix.getNnz() );
+
+      // bound the total extra work such that probing terminates in reasonable
+      // time even if it keeps finding reductions
+      extrawork = std::min( extrawork, remaining_extrawork );
+      remaining_extrawork -= extrawork;
 
       working_limit -= amountofwork;
       working_limit += extrawork;
