@@ -121,6 +121,136 @@ TEST_CASE( "trivial-presolve-singleton-row-pt-2", "[core]" )
    REQUIRE( problemUpdate.getSingletonCols().size() == 2 );
 }
 
+TEST_CASE( "trivial-presolve-objective-round-off", "[core]" )
+{
+   const double inf = std::numeric_limits<double>::infinity();
+   double obj = 0.0;
+   bool fixed = false;
+   // min x + objy * y  s.t.  x + coefy * y >= 1, x >= 0, lby <= y <= uby
+   auto presolve = [&]( double objy, double coefy, double lby, double uby,
+                        int dualreds ) {
+      ProblemBuilder<double> builder;
+      builder.setNumRows( 1 );
+      builder.setNumCols( 2 );
+      builder.setObjAll( { 1.0, objy } );
+      builder.setColLbAll( { 0.0, lby } );
+      builder.setColUbAll( { inf, uby } );
+      builder.setColLbInf( 1, lby == -inf );
+      builder.setColUbInf( 0, true );
+      builder.setColUbInf( 1, uby == inf );
+      builder.setRowLhs( 0, 1.0 );
+      builder.setRowRhsInf( 0, true );
+      builder.addEntryAll( { { 0, 0, 1.0 }, { 0, 1, coefy } } );
+      Problem<double> problem = builder.build();
+      problem.recomputeAllActivities();
+
+      Num<double> num{};
+      Message msg{};
+      Statistics statistics{};
+      PresolveOptions presolveOptions{};
+      presolveOptions.dualreds = dualreds;
+      PostsolveStorage<double> postsolve{ problem, num, presolveOptions };
+      ProblemUpdate<double> problemUpdate{ problem, postsolve, statistics,
+                                           presolveOptions, num, msg };
+      PresolveStatus status = problemUpdate.trivialPresolve();
+      obj = problem.getObjective().coefficients[1];
+      fixed = problem.getColFlags()[1].test( ColFlag::kFixed );
+      return status;
+   };
+
+   // round-off errors must not be interpreted as an improving direction
+   REQUIRE( presolve( -5.5e-17, 1.0, 0.0, inf, 2 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( obj == 0.0 );
+   REQUIRE( presolve( 5.5e-17, -1.0, -inf, 0.0, 2 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( obj == 0.0 );
+
+   // if only weak dual reductions are allowed, columns with zero objective must
+   // not be fixed
+   REQUIRE( presolve( -5.5e-17, 1.0, 0.0, 5.0, 1 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( !fixed );
+
+   // coefficients larger than epsilon are kept
+   REQUIRE( presolve( -1e-6, 1.0, 0.0, inf, 2 ) ==
+            PresolveStatus::kUnbndOrInfeas );
+   REQUIRE( obj == -1e-6 );
+}
+
+TEST_CASE( "trivial-presolve-singleton-row-integral-bound-respects-row",
+           "[core]" )
+{
+   const double inf = std::numeric_limits<double>::infinity();
+   double lb = 0.0;
+   double ub = 0.0;
+   // removes the singleton row lhs <= coef * z <= rhs with integral z
+   auto presolve = [&]( double coef, double lhs, double rhs, double collb,
+                        double colub ) {
+      ProblemBuilder<double> builder;
+      builder.setNumRows( 1 );
+      builder.setNumCols( 1 );
+      builder.setColLb( 0, collb );
+      builder.setColUb( 0, colub );
+      builder.setColIntegral( 0, true );
+      builder.setRowLhsInf( 0, lhs == -inf );
+      builder.setRowRhsInf( 0, rhs == inf );
+      if( lhs != -inf )
+         builder.setRowLhs( 0, lhs );
+      if( rhs != inf )
+         builder.setRowRhs( 0, rhs );
+      builder.addEntry( 0, 0, coef );
+      Problem<double> problem = builder.build();
+      problem.recomputeAllActivities();
+
+      Num<double> num{};
+      num.setFeasTol( 1e-5 );
+      Message msg{};
+      Statistics statistics{};
+      PresolveOptions presolveOptions{};
+      PostsolveStorage<double> postsolve{ problem, num, presolveOptions };
+      ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                           presolveOptions, num, msg );
+      PresolveStatus status = problemUpdate.removeSingletonRow( 0 );
+      REQUIRE( problem.getRowFlags()[0].test( RowFlag::kRedundant ) );
+      lb = problem.getLowerBounds()[0];
+      ub = problem.getUpperBounds()[0];
+      return status;
+   };
+
+   // the implied bound is within feastol of an integer but rounding to it would
+   // violate the row by 0.012
+   REQUIRE( presolve( -1555.35, -inf, -0.012, 0, 10 ) ==
+            PresolveStatus::kReduced );
+   REQUIRE( lb == 1.0 );
+   REQUIRE( presolve( 1555.35, 0.012, inf, 0, 10 ) ==
+            PresolveStatus::kReduced );
+   REQUIRE( lb == 1.0 );
+   REQUIRE( presolve( 1555.35, -inf, 1555.338, 0, 1 ) ==
+            PresolveStatus::kReduced );
+   REQUIRE( ub == 0.0 );
+   REQUIRE( presolve( -1555.35, -1555.338, inf, 0, 1 ) ==
+            PresolveStatus::kReduced );
+   REQUIRE( ub == 0.0 );
+
+   // no integral value within the bounds satisfies the row
+   REQUIRE( presolve( 1555.35, 1555.362, inf, 0, 1 ) ==
+            PresolveStatus::kInfeasible );
+
+   // the rounded bound satisfies the row within feastol
+   REQUIRE( presolve( 1555.35, 5e-6, inf, 0, 1 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( lb == 0.0 );
+   REQUIRE( presolve( 1555.35, -inf, 1555.349995, 0, 1 ) ==
+            PresolveStatus::kUnchanged );
+   REQUIRE( ub == 1.0 );
+
+   // round-off errors of large sides do not tighten the bound
+   REQUIRE( presolve( 1e12 / 3, 1.0000000000000002e12, inf, 0, 3 ) ==
+            PresolveStatus::kReduced );
+   REQUIRE( lb == 3.0 );
+}
+
 TEST_CASE( "substitute-variable-in-objective-updates-offset", "[core]" )
 {
    // min 3x + y  s.t.  2x + y = 4; substituting x = 2 - y/2 yields 6 - y/2
