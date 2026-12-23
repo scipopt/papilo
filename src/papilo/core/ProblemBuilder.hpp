@@ -135,6 +135,11 @@ class ProblemBuilder
    }
 
    void
+   setCliqueTable( CliqueTable& table) {
+      clique_table = table;
+   }
+
+   void
    setColLbInfAll( Vec<uint8_t> isInfinite )
    {
       assert( domains.flags.size() == isInfinite.size() );
@@ -384,6 +389,7 @@ class ProblemBuilder
       problem.setVariableDomains( std::move( domains ) );
       problem.setVariableNames( std::move( colnames ) );
       problem.setConstraintNames( std::move( rownames ) );
+      problem.setCliqueTable(std::move(clique_table));
       ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix(); 
 //#if PAPILO_HAS_TBB
 //      tbb::parallel_for(
@@ -421,6 +427,7 @@ class ProblemBuilder
    Vec<RowFlags> rflags;
    Vec<String> rownames;
    Vec<String> colnames;
+   CliqueTable clique_table;
    String probname;
 };
 

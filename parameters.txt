@@ -82,6 +82,12 @@ presolve.boundrelax = 0
 # maximum number of integral variables for trying to solve disconnected components of the problem in presolving (-1: disabled)  [Integer: [-1,2147483647]]
 presolve.componentsmaxint = 0
 
+# initialize the implication and clique table from the constraints (set to 0 to keep the tables passed by the user)  [Boolean: {0,1}]
+presolve.init_impl_and_clique_table = 1
+
+# stop extracting cliques from a knapsack constraint if more than this factor times its number of binary variables nonzeros were added to the clique table  [Numerical: [0,1.7976931348623157e+308]]
+presolve.clique_extraction_factor = 2
+
 # abort the presolver after a specified number of reductions. [Integer: [0,4294967295]]
 presolve.max_reduction_seq = 1000000000
 
@@ -139,6 +145,9 @@ probing.minbadgesize = 10
 # maximal number of probing candidates probed in a single badge of candidates (-1, 0: unlimited)  [Integer: [-1,2147483647]]
 probing.maxbadgesize = -1
 
+# should the clique table be used for propagation  [Boolean: {0,1}]
+probing.propagate_cliques = 1
+
 # minimum fraction of domain that needs to be reduced for continuous variables to accept a bound change in probing  [Numerical: [0,1]]
 probing.mincontdomred = 0.29999999999999999
 
@@ -148,11 +157,14 @@ probing.maxCliqueLength = 150
 # maximal number of variables in cliques that are probed on  [Integer: [0,2147483647]]
 probing.max_probed_clique_vars = 3000
 
+# maximal number of nonzeros per row of the problem in the columns of the probed cliques  [Integer: [1,2147483647]]
+probing.clique_work_per_row = 10
+
 # maximal ratio of variables in clique that are also covered by other probed cliques [Integer: [0,2147483647]]
-probing.ratiocoveredcliquevars = 2
+probing.ratiocoveredcliquevars = 10
 
 # initial number of probed cliques  [Integer: [0,2147483647]]
-probing.initialbatchsize = 2
+probing.initialbatchsize = 4
 
 # number of reductions per variable in probed clique to deem clique probing successful [Integer: [0,2147483647]]
 probing.cliquereductionfactor = 3
@@ -160,8 +172,8 @@ probing.cliquereductionfactor = 3
 # minimum number of variables left in clique before we consider abort probing on the clique [Integer: [0,2147483647]]
 probing.minabortedvariables = 0
 
-# number of times clique probing may fail before being disabled
-probing.numcliquefails = 0
+# number of times clique probing may fail before being disabled [Integer: [-1,2147483647]]
+probing.numcliquefails = 3
 
 # is presolver propagation enabled  [Boolean: {0,1}]
 propagation.enabled = 1

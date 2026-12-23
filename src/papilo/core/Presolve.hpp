@@ -466,7 +466,8 @@ Presolve<REAL>::apply( Problem<REAL>& problem, bool store_dual_postsolve )
       Vec<REAL>& rhsVals = constraintMatrix.getRightHandSides();
       Vec<RowFlags>& rflags = constraintMatrix.getRowFlags();
       const Vec<int>& rowsize = constraintMatrix.getRowSizes();
-
+      if (presolveOptions.init_impl_and_clique_table)
+         problem.init_impl_and_clique_table(num, presolveOptions.clique_extraction_factor );
 
       PresolveResult<REAL> result;
 

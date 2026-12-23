@@ -25,8 +25,10 @@
 #ifndef _PAPILO_CORE_PROBLEM_HPP_
 #define _PAPILO_CORE_PROBLEM_HPP_
 
+#include "CliqueTable.hpp"
 #include "papilo/Config.hpp"
 #include "papilo/core/ConstraintMatrix.hpp"
+#include "papilo/core/ImplTable.hpp"
 #include "papilo/core/Objective.hpp"
 #include "papilo/core/ProblemFlag.hpp"
 #include "papilo/core/SingleRow.hpp"
@@ -87,6 +89,11 @@ class Problem
       problem_flags.set( flag );
    }
 
+   const CliqueTable&
+   getCliqueTable() const {
+      return clique_table;
+   }
+
    bool
    test_problem_type( const ProblemFlag flag) const
    {
@@ -116,6 +123,120 @@ class Problem
              std::move( lhs_values ), std::move( rhs_values ),
              std::move( row_flags ) };
    }
+
+   void init_impl_table(const Num<REAL> &num) {
+      implication_table.setNcols(getNCols());
+
+      for (int i = 0; i < getNRows(); i++) {
+         auto row_flag = constraintMatrix.getRowFlags()[i];
+         if (constraintMatrix.getRowSizes()[i] == 2 && !row_flag.test(RowFlag::kEquation)) {
+            auto coefficients = constraintMatrix.getRowCoefficients(i);
+            auto index_0 = coefficients.getIndices()[0];
+            auto index_1 = coefficients.getIndices()[1];
+            auto is_binary_0 = getVariableDomains().isBinary(index_0);
+            auto is_binary_1 = getVariableDomains().isBinary(index_1);
+            int bin,non_bin;
+            REAL bin_coeff, non_bin_coef;
+            if (is_binary_0 && ! is_binary_1) {
+               bin = index_0;
+               non_bin = index_1;
+               non_bin_coef = coefficients.getValues()[1];
+               bin_coeff = coefficients.getValues()[0];
+
+            }
+            else if (!is_binary_0 &&  is_binary_1) {
+               bin = index_1;
+               non_bin = index_0;
+               non_bin_coef = coefficients.getValues()[0];
+               bin_coeff = coefficients.getValues()[1];
+
+            }
+            else
+               continue;
+
+            auto handle = [&](REAL side_val, bool is_le) {
+               REAL normalized_side_val = side_val / non_bin_coef;
+
+               // dividing by a negative flips inequality
+               if (num.isLT(non_bin_coef, 0))
+                  is_le = !is_le;
+
+               REAL normalized_coeff = bin_coeff / non_bin_coef;
+
+               if (is_le) {
+                  REAL bound = getVariableDomains().upper_bounds[non_bin];
+
+                  if (getVariableDomains().flags[non_bin].test(ColFlag::kUbInf) || num.isLT(normalized_side_val, bound))
+                     implication_table.add(bin, false, non_bin, true, normalized_side_val);
+
+                  if (getVariableDomains().flags[non_bin].test(ColFlag::kUbInf) || num.isLT(normalized_side_val - normalized_coeff, bound))
+                     implication_table.add(bin, true, non_bin, true, normalized_side_val - normalized_coeff);
+               }
+               else {
+                  REAL bound = getVariableDomains().lower_bounds[non_bin];
+
+                  if (getVariableDomains().flags[non_bin].test(ColFlag::kLbInf) || num.isGT(normalized_side_val, bound))
+                     implication_table.add(bin, false, non_bin, false, normalized_side_val);
+
+                  if (getVariableDomains().flags[non_bin].test(ColFlag::kLbInf) ||
+                      num.isGT(normalized_side_val - normalized_coeff, bound))
+                     implication_table.add(bin, true, non_bin, false, normalized_side_val - normalized_coeff);
+               }
+            };
+
+            if (!row_flag.test(RowFlag::kRhsInf))
+               handle(constraintMatrix.getRightHandSides()[i], true);
+
+            if (!row_flag.test(RowFlag::kLhsInf))
+               handle(constraintMatrix.getLeftHandSides()[i], false);
+         }
+      }
+      //TODO: handle double aggregations and other constraints
+   }
+
+   /// extraction_factor: limits the cliques extracted from one side of a
+   /// knapsack constraint: the largest clique is always added, further ones
+   /// only until their nonzeros exceed extraction_factor times the number of
+   /// binary variables of the constraint
+   void init_clique_table(const Num<REAL>& num, double extraction_factor = 2.0)
+   {
+      clique_table.setNcols(getNCols());
+      for (int i = 0; i < getNRows(); ++i) {
+         extract_cliques( constraintMatrix, i, num, getVariableDomains(), clique_table, true, extraction_factor);
+         extract_cliques( constraintMatrix, i, num, getVariableDomains(), clique_table, false, extraction_factor);
+      }
+      clique_table.constructLitWiseRepr();
+   }
+
+   void
+   init_impl_and_clique_table( const Num<REAL>& num, double extraction_factor = 2.0 ) {
+      init_impl_table(num);
+      init_clique_table(num, extraction_factor);
+   }
+
+   /// notify the clique table that the parallel columns col1 and col2 are
+   /// merged: col1 is removed and col2 changes its meaning, hence both are
+   /// removed from the clique table
+   void
+   notify_CliqueTable_about_parallel_columns( int col1, int col2 )
+   {
+      if( clique_table.nCliques() == 0 )
+         return;
+      clique_table.removeColumn( col1 );
+      clique_table.removeColumn( col2 );
+   }
+
+   /// notify the clique table that column col is substituted (its value is
+   /// then defined by other columns and its bounds in the domains are no
+   /// longer meaningful), hence it is removed from the clique table
+   void
+   notify_CliqueTable_about_substituted_column( int col )
+   {
+      if( clique_table.nCliques() == 0 )
+         return;
+      clique_table.removeColumn( col );
+   }
+
 
    /// set constraint matrix
    void
@@ -216,6 +337,13 @@ class Problem
    {
       constraintNames = std::move( cons_names );
    }
+
+   void
+   setCliqueTable( CliqueTable&& clique_table_ )
+   {
+      clique_table = std::move( clique_table_ );
+   }
+
 
    /// set problem name
    void
@@ -393,71 +521,163 @@ class Problem
       return symmetries;
    }
 
-   bool
-   is_clique( const ConstraintMatrix<REAL>& matrix, int row, const Num<REAL>& num ) const
-   {
-      RowFlags rowFlag = matrix.getRowFlags()[row];
-      bool rhsClique = true;
-      bool lhsClique = true;
-      bool SOS1 = false;
-      bool equation = false;
-      if( rowFlag.test( RowFlag::kRhsInf ) )
-         rhsClique = false;
-      if( rowFlag.test( RowFlag::kLhsInf ) )
-         lhsClique = false;
-      if( !lhsClique && !rhsClique )
-         return false;
-      auto rowvec = matrix.getRowCoefficients( row );
-      if( rowvec.getLength() <= 1 || rowFlag.test( RowFlag::kRedundant ))
-         return false;
-      REAL minvalue = std::numeric_limits<REAL>::infinity();
-      REAL maxvalue = -std::numeric_limits<REAL>::infinity();
-      for( int j = 0; j < rowvec.getLength(); ++j )
+   void extract_cliques(const ConstraintMatrix<REAL> &matrix, int row,
+                       const Num<REAL> &num, const VariableDomains<REAL> &domains, CliqueTable &cliqueTable, bool use_left_side,
+                       double extraction_factor) {
+      const int nCols = getNCols();
+      auto flags = matrix.getRowFlags()[row];
+
+      if (flags.test(RowFlag::kRedundant))
+         return;
+
+      auto rowvec = matrix.getRowCoefficients(row);
+
+      if (rowvec.getLength() <= 1)
+         return;
+
+      struct BinVar {
+         int col;
+         REAL coef;
+         bool negated;
+      };
+
+      std::vector<BinVar> binary_vars;
+      // the clique can only be an equation if the non-binary columns of the
+      // row are fixed, otherwise their activity is not constant
+      bool nonbinary_unfixed = false;
+
+      REAL normalized_rhs;
+
+      if (use_left_side) {
+         if (flags.test(RowFlag::kLhsInf))
+            return;
+         normalized_rhs = -matrix.getLeftHandSides()[row];
+      }
+      else {
+         if (flags.test(RowFlag::kRhsInf))
+            return;
+         normalized_rhs = matrix.getRightHandSides()[row];
+      }
+      assert((use_left_side && !flags.test(RowFlag::kLhsInf)) ||
+             (!use_left_side && !flags.test(RowFlag::kRhsInf)));
+
+      for (int j = 0; j < rowvec.getLength(); ++j)
       {
          int col = rowvec.getIndices()[j];
-         if( !variableDomains.flags[col].test( ColFlag::kIntegral ) )
-            return false;
-         REAL coeff = rowvec.getValues()[j];
-         REAL lb = variableDomains.lower_bounds[col];
-         REAL ub = variableDomains.upper_bounds[col];
-         if( !num.isEq( ub, 1 ) )
-            SOS1 = true;
-         if( rhsClique && ( ( num.isEq( 0, lb ) && num.isLT( 0, coeff ) ) ||
-                            ( num.isEq( 0, ub ) && num.isGT( 0, coeff ) ) ) )
+         REAL coef = rowvec.getValues()[j];
+
+         if (num.isZero(coef))
+            continue;
+
+         if (use_left_side)
+            coef = -coef;
+
+         if (!domains.isBinary(col))
          {
-            lhsClique = false;
-            if( !( num.isGT( minvalue + abs( coeff ),
-                             matrix.getRightHandSides()[row] ) &&
-                   num.isLE( abs( coeff ), matrix.getRightHandSides()[row] ) ) )
-               rhsClique = false;
-            else if( num.isLT( abs( coeff ), minvalue ) )
-               minvalue = abs( coeff );
+            if (domains.flags[col].test(ColFlag::kLbInf, ColFlag::kUbInf) ||
+                !num.isEq(domains.lower_bounds[col], domains.upper_bounds[col]))
+               nonbinary_unfixed = true;
+            if (num.isGT(coef, 0))
+            {
+               if (domains.flags[col].test(ColFlag::kLbInf))
+                  return;
+               normalized_rhs -= coef * domains.lower_bounds[col];
+            }
+            else
+            {
+               if (domains.flags[col].test(ColFlag::kUbInf))
+                  return;
+               normalized_rhs -= coef * domains.upper_bounds[col];
+            }
+            continue;
          }
-         else if( lhsClique &&
-                  ( ( num.isEq( 0, ub ) && num.isLT( 0, coeff ) ) ||
-                    ( num.isEq( 0, lb ) && num.isGT( 0, coeff ) ) ) )
+         bool negated = false;
+
+         if (num.isLT(coef,0))
          {
-            rhsClique = false;
-            if( !( num.isLT( maxvalue - abs( coeff ),
-                             matrix.getLeftHandSides()[row] ) &&
-                   num.isGE( -abs( coeff ), matrix.getLeftHandSides()[row] ) ) )
-               lhsClique = false;
-            else if( num.isGT( -abs( coeff ), maxvalue ) )
-               maxvalue = -abs( coeff );
+            coef = -coef;
+            normalized_rhs += coef;
+            negated = true;
          }
-         else
-            return false;
-         if( ( !lhsClique && !rhsClique ) || SOS1 )
-            return false;
+         binary_vars.push_back({col, coef, negated});
       }
-      if( (rhsClique && num.isGT(matrix.getLeftHandSides()[row],0.0)) || (lhsClique && num.isLT(matrix.getRightHandSides()[row],0.0)) )
-         equation = true;
-      return !equation && !SOS1 ;
+
+
+      REAL rhs = normalized_rhs;
+
+      // there can be no clique in a constraint with a single binary variable
+      if (binary_vars.size() <= 1)
+         return;
+
+      // ---------- sort descending ----------
+      std::sort(binary_vars.begin(), binary_vars.end(),
+                [](const BinVar &a, const BinVar &b) {
+                   return a.coef > b.coef;
+                });
+
+      // if the two largest coefficients do not exceed the rhs, then no clique is possible
+      if (!num.isGT(binary_vars[0].coef + binary_vars[1].coef, rhs))
+         return;
+
+      // ---------- special set-packing case ----------
+      // for example  a x + a y + a z < 2 * a
+      if (num.isEq(binary_vars.front().coef, binary_vars.back().coef) &&
+          num.isLT(rhs, REAL(2) * binary_vars.back().coef)) {
+         Vec<int> clique;
+         clique.reserve(binary_vars.size());
+         for (auto &v: binary_vars) {
+            clique.push_back(
+               v.negated ? negLit(v.col, nCols) : posLit(v.col, nCols));
+         }
+
+         // exactly one literal is true only if the remaining rhs equals the
+         // coefficient of the binary variables
+         const bool equation = flags.test(RowFlag::kEquation) && !nonbinary_unfixed &&
+                               num.isEq(rhs, binary_vars.back().coef);
+         cliqueTable.add(clique, equation, row);
+         return;
+      }
+
+      // first ensure that the "major" clique is also included
+      // It has at least two variables, since the two largest coefficients exceed rhs as checked above.
+      // for example for 10 x0 + 9 x1 + 8 x2 + 7 x3 + 6 x4 + 5 x5 + 4 x6 + 3 x7 + 2 x8 + 1 x9  <=  10.5
+      // this would be x0 + x1 + x2 + x3 + x4 + x5 <=1
+      const size_t nbinaries = binary_vars.size();
+      size_t cliquesize = 2;
+      while (cliquesize < nbinaries &&
+             num.isGT(binary_vars[cliquesize - 1].coef, rhs - binary_vars[cliquesize].coef))
+         ++cliquesize;
+
+      auto literal = [&](const size_t i) {
+         return binary_vars[i].negated ? negLit(binary_vars[i].col, nCols) : posLit(binary_vars[i].col, nCols);
+      };
+
+      Vec<int> clique;
+      clique.reserve(cliquesize);
+      for (size_t i = 0; i < cliquesize; ++i)
+         clique.push_back(literal(i));
+      cliqueTable.add(clique, false, row);
+
+      // limit the nonzeros of the cliques extracted from one side of a knapsack constraint to this factor times its number of binary variables (the largest clique is always extracted)
+      const double maxnonzeros = extraction_factor * static_cast<double>(nbinaries);
+      double nonzeros = static_cast<double>(cliquesize);
+      size_t nlarger = cliquesize - 1;
+      for (size_t k = cliquesize; k < nbinaries && nonzeros <= maxnonzeros; ++k) {
+         const REAL limit = rhs - binary_vars[k].coef;
+         while (nlarger > 0 && !num.isGT(binary_vars[nlarger - 1].coef, limit))
+            --nlarger;
+         if (nlarger == 0)
+            break;
+         clique.resize(nlarger);
+         clique.push_back(literal(k));
+         cliqueTable.add(clique, false, row);
+         nonzeros += static_cast<double>(clique.size());
+      }
    }
 
    bool is_rhs_clique(const ConstraintMatrix<REAL>& matrix, int row, const Num<REAL>& num ) const
    {
-      RowFlags rowFlag = matrix.getRowFlags()[row];
+      const RowFlags rowFlag = matrix.getRowFlags()[row];
       bool SOS1 = false;
       if( rowFlag.test( RowFlag::kRhsInf ) )
          return false;
@@ -716,6 +936,12 @@ class Problem
              symmetries.compress( mappings.second, full );
           },
           [this, &mappings, full]() {
+               implication_table.compress( mappings.second, full );
+           },
+           [this, &mappings, full]() {
+               clique_table.compress( mappings.first, mappings.second, full );
+           },
+          [this, &mappings, full]() {
              // compress row activities
              // recomputeAllActivities();
              if( rowActivities.size() != 0 )
@@ -727,6 +953,9 @@ class Problem
 #else
       compress_vector( mappings.second, objective.coefficients );
       variableDomains.compress( mappings.second, full );
+      symmetries.compress( mappings.second, full );
+      implication_table.compress( mappings.second, full );
+      clique_table.compress( mappings.first, mappings.second, full );
       if( rowActivities.size() != 0 )
          compress_vector( mappings.first, rowActivities );
       if( full )
@@ -949,6 +1178,9 @@ class Problem
    Vec<Locks> locks;
 
    SymmetryStorage symmetries;
+
+   ImplTable<REAL> implication_table;
+   CliqueTable clique_table;
 };
 
 template <typename REAL>

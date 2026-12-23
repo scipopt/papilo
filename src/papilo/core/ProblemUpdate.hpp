@@ -477,7 +477,7 @@ class ProblemUpdate
    };
 
    void
-   shuffle( std::ranlux24& random_generator, Vec<int>& array );
+   shuffle( boost::random::ranlux24& random_generator, Vec<int>& array );
 };
 
 #ifndef PAPILO_HEADER_ONLY
@@ -506,7 +506,7 @@ ProblemUpdate<REAL>::ProblemUpdate(
 
 
 
-   std::ranlux24 randgen( _presolveOptions.randomseed );
+   boost::random::ranlux24 randgen( _presolveOptions.randomseed );
    random_col_perm.resize( _problem.getNCols() );
    for( int i = 0; i < _problem.getNCols(); ++i )
       random_col_perm[i] = i;
@@ -536,7 +536,7 @@ ProblemUpdate<REAL>::ProblemUpdate(
    lastcompress_ndelcols = 0;
    lastcompress_ndelrows = 0;
 
-   std::ranlux24 randgen( _presolveOptions.randomseed );
+   boost::random::ranlux24 randgen( _presolveOptions.randomseed );
    random_col_perm.resize( _problem.getNCols() );
    for( int i = 0; i < _problem.getNCols(); ++i )
       random_col_perm[i] = i;
@@ -551,7 +551,7 @@ ProblemUpdate<REAL>::ProblemUpdate(
 
 template <typename REAL>
 void
-ProblemUpdate<REAL>::shuffle( std::ranlux24& random_generator, Vec<int>& array )
+ProblemUpdate<REAL>::shuffle( boost::random::ranlux24& random_generator, Vec<int>& array )
 {
    int tmp;
    int i;
@@ -2362,6 +2362,7 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
             assert(
                 !cflags[col].test( ColFlag::kSubstituted, ColFlag::kFixed ) );
             cflags[col].set( ColFlag::kSubstituted );
+            problem.notify_CliqueTable_about_substituted_column( col );
 
             REAL old_obj_coeff = objective.coefficients[col];
             // change the objective coefficients and offset
@@ -2439,6 +2440,10 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
             assert( !cflags[col].test( ColFlag::kInactive ) );
             cflags[col].set( ColFlag::kSubstituted );
+            // triggered by SingletonCols and SingletonStuffing: the (implied
+            // free) singleton column is determined by the equality row, hence
+            // its literals must not be propagated via the clique table anymore
+            problem.notify_CliqueTable_about_substituted_column( col );
 
             const auto rowvec =
                 constraintMatrix.getRowCoefficients( equalityrow );
@@ -2525,6 +2530,7 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
 
             ++stats.ndeletedcols;
+            problem.notify_CliqueTable_about_parallel_columns( col1, col2 );
              merge_parallel_columns( col1, col2, col2scale, constraintMatrix,
                                     lbs, ubs, cflags );
 
@@ -2628,6 +2634,7 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
                int length = colvec.getLength();
 
                cflags[col1].set( ColFlag::kSubstituted );
+               problem.notify_CliqueTable_about_substituted_column( col1 );
 
                if( cflags[col1].test( ColFlag::kIntegral ) )
                   --problem.getNumIntegralCols();

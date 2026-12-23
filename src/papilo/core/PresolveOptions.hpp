@@ -36,6 +36,10 @@ struct PresolveOptions
 {
    bool apply_results_immediately_if_run_sequentially = true;
 
+   bool init_impl_and_clique_table = true;
+
+   double clique_extraction_factor = 2.0;
+
    bool useabsfeas = true;
 
    bool boundrelax = false;
@@ -129,6 +133,17 @@ struct PresolveOptions
           "0: disable dual reductions, 1: allow dual reductions that never cut "
           "off optimal solutions, 2: allow all dual reductions",
           dualreds, 0, 2 );
+      paramSet.addParameter(
+          "presolve.init_impl_and_clique_table",
+          "initialize the implication and clique table from the constraints "
+          "(set to 0 to keep the tables passed by the user)",
+          init_impl_and_clique_table );
+      paramSet.addParameter(
+          "presolve.clique_extraction_factor",
+          "stop extracting cliques from a knapsack constraint if more than this "
+          "factor times its number of binary variables nonzeros were added to "
+          "the clique table",
+          clique_extraction_factor, 0.0 );
       paramSet.addParameter(
           "substitution.markowitz_tolerance",
           "markowitz tolerance value for allowing a substitution",

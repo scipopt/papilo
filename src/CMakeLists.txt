@@ -85,6 +85,7 @@ else()
       papilo/core/VariableDomains.cpp
       papilo/core/SparseStorage.cpp
       papilo/core/ConstraintMatrix.cpp
+      papilo/core/ImplTable.cpp
       papilo/core/ProblemUpdate.cpp
       papilo/core/Presolve.cpp
       papilo/core/postsolve/PostsolveStorage.cpp
@@ -162,6 +163,8 @@ endif()
 foreach(header_file
       papilo/core/Components.hpp
       papilo/core/ConstraintMatrix.hpp
+      papilo/core/ImplTable.hpp
+      papilo/core/Literal.hpp
       papilo/core/MatrixBuffer.hpp
       papilo/core/Objective.hpp
       papilo/core/Presolve.hpp
@@ -169,6 +172,7 @@ foreach(header_file
       papilo/core/PresolveOptions.hpp
       papilo/core/ProbingView.hpp
       papilo/core/CliqueProbingView.hpp
+      papilo/core/CliqueTable.hpp
       papilo/core/Problem.hpp
       papilo/core/ProblemBuilder.hpp
       papilo/core/ProblemFlag.hpp
@@ -220,6 +224,7 @@ foreach(header_file
       papilo/misc/VersionLogger.hpp
       papilo/misc/ParameterSet.hpp
       papilo/misc/Signature.hpp
+      papilo/misc/Span.hpp
       papilo/misc/StableSum.hpp
       papilo/misc/String.hpp
       papilo/misc/tbb.hpp

@@ -123,7 +123,7 @@ class ProbingView
    analyzeImplications();
 
    void
-   propagateDomains();
+   propagateDomains(bool propagate_cliques);
 
    bool
    isInfeasible() const
@@ -747,17 +747,172 @@ ProbingView<REAL>::analyzeImplications()
 
 template <typename REAL>
 void
-ProbingView<REAL>::propagateDomains()
+ProbingView<REAL>::propagateDomains(bool propagate_cliques)
 {
    const auto& consMatrix = problem.getConstraintMatrix();
    const auto& lhs = consMatrix.getLeftHandSides();
    const auto& rhs = consMatrix.getRightHandSides();
    const auto& rflags = consMatrix.getRowFlags();
+   const auto& clique_table = problem.getCliqueTable();
+   auto ncols = problem.getNCols();
+
+   assert(problem.getCliqueTable().nCliques() == 0 || ncols == problem.getCliqueTable().ncols());
 
    using std::swap;
 
+   auto boundChangeHandler = [this](const BoundChange bndChg, int colid, REAL newbound, int row = -1) {
+        if (num.isHugeVal(newbound))
+            return;
+
+        bool isint = probing_domain_flags[colid].test(ColFlag::kIntegral, ColFlag::kImplInt);
+
+        if (bndChg == BoundChange::kLower) {
+            if (isint) newbound = num.feasCeil(newbound);
+
+            if (!probing_domain_flags[colid].test(ColFlag::kUbInf) &&
+                newbound > probing_upper_bounds[colid]) {
+                if (num.isFeasGT(newbound, probing_upper_bounds[colid])) {
+                    Message::debug(this,
+                                   "[{}:{}] propagation infeasible on col {}\n",
+                                   __FILE__, __LINE__, colid);
+                    infeasible = true;
+                    return;
+                }
+                newbound = probing_upper_bounds[colid];
+            }
+
+            REAL delta = newbound - probing_lower_bounds[colid];
+            bool finiteDomain = !probing_domain_flags[colid].test(ColFlag::kUbInf);
+            REAL mindomred = isint ? minintdomred : mincontdomred;
+
+            if (probing_domain_flags[colid].test(ColFlag::kLbUseless) ||
+                (finiteDomain && delta > 0 &&
+                 delta / (probing_upper_bounds[colid] - probing_lower_bounds[colid]) >= mindomred)) {
+                changeLb(colid, newbound);
+            }
+        } else { // Upper bound
+            assert(bndChg == BoundChange::kUpper);
+            if (isint) newbound = num.feasFloor(newbound);
+
+            if (!probing_domain_flags[colid].test(ColFlag::kLbInf) &&
+                newbound < probing_lower_bounds[colid]) {
+                if (num.isFeasLT(newbound, probing_lower_bounds[colid])) {
+                    Message::debug(this,
+                                   "[{}:{}] propagation infeasible on col {}\n",
+                                   __FILE__, __LINE__, colid);
+                    infeasible = true;
+                    return;
+                }
+                newbound = probing_lower_bounds[colid];
+            }
+
+            REAL delta = probing_upper_bounds[colid] - newbound;
+            bool finiteDomain = !probing_domain_flags[colid].test(ColFlag::kLbInf);
+            REAL mindomred = isint ? minintdomred : mincontdomred;
+
+            if (probing_domain_flags[colid].test(ColFlag::kUbUseless) ||
+                (finiteDomain && delta > 0 &&
+                 delta / (probing_upper_bounds[colid] - probing_lower_bounds[colid]) >= mindomred)) {
+                changeUb(colid, newbound);
+            }
+        }
+    };
+
+   const size_t initial_size_ub = changed_ubs.size();
+   const size_t initial_size_lb = changed_lbs.size();
+
+   /* propagate clique table */
+   if (propagate_cliques && clique_table.nCliques() != 0 ) {
+      bool initial_run = true;
+      int counter_lb = 0;
+      int counter_ub = 0;
+      /* run until no new bound changes where added */
+      while (true) {
+         int col;
+         bool value;
+         if (initial_run) {
+            col = probingCol;
+            initial_run = false;
+            value = probingValue;
+         } else {
+            if (initial_size_lb + counter_lb < changed_lbs.size())
+            {
+               col = changed_lbs[initial_size_lb + counter_lb];
+               ++counter_lb;
+               value = true;
+            }
+            else if (initial_size_ub + counter_ub < changed_ubs.size())
+            {
+               col = changed_ubs[initial_size_ub + counter_ub];
+               ++counter_ub;
+               value = false;
+            }
+            else
+               break;
+         }
+         auto is_binary = problem.getVariableDomains().isBinary(col);
+         if (!is_binary || clique_table.isColumnRemoved(col))
+            continue;
+         int lit;
+         if (!value)
+            lit = negLit(col, ncols);
+         else
+            lit = posLit(col, ncols);
+         assert(ncols == clique_table.ncols());
+         /* Loop over the cliques the fixed literal appears in */
+         const auto &cliques = clique_table.getLit(lit);
+         for (int cl: cliques) {
+            /* Fix all literals in the clique (except the one we are propagating) */
+            const auto &clique = clique_table.getClique(cl);
+            for (int l: clique) {
+               /* skip literal we are propagating */
+               if (l == lit) continue;
+
+               const auto res = varFromLit(l, ncols);
+               auto var = res.first;
+               auto isPos = res.second;
+
+               assert(var >= 0);
+               assert(var < ncols);
+               assert(ncols == clique_table.ncols());
+
+               /* the column was removed from the clique table (e.g., merged parallel column) */
+               if (clique_table.isColumnRemoved(var))
+                  continue;
+
+               if (isPos) {
+                  /* positive literal -> fix to zero */
+                  if (probing_upper_bounds[var] > 0.5) {
+                     if (probing_lower_bounds[var] > 0.5) {
+                        infeasible = true;
+                        return;
+                     }
+                     boundChangeHandler(BoundChange::kUpper, var, 0, -1);
+                     /* boundChangeHandler checks the activities and can therefore detect infeasibility independent of the clique table*/
+                     if (infeasible)
+                        return;
+                  }
+               } else {
+                  /* negative literal -> fix to one */
+                  if (probing_lower_bounds[var] < 0.5) {
+                     if (probing_upper_bounds[var] < 0.5) {
+                        infeasible = true;
+                        return;
+                     }
+                     boundChangeHandler(BoundChange::kLower, var, 1, -1);
+                     /* boundChangeHandler checks the activities and can therefore detect infeasibility independent of the clique table*/
+                     if (infeasible)
+                        return;
+                  }
+               }
+            }
+         }
+         amountofwork += cliques.size();
+      }
+   }
    swap( prop_activities, next_prop_activities );
    next_prop_activities.clear();
+
 
    while( !prop_activities.empty() )
    {
@@ -784,102 +939,12 @@ ProbingView<REAL>::propagateDomains()
 
          auto rowvec = consMatrix.getRowCoefficients( candrow );
 
-         propagate_row( num, candrow,
-             rowvec.getValues(), rowvec.getIndices(), rowvec.getLength(),
-             probing_activities[candrow], lhs[candrow], rhs[candrow],
-             rflags[candrow], probing_lower_bounds, probing_upper_bounds,
-             probing_domain_flags,
-             [this]( BoundChange bndChg, int colid, REAL newbound , int row ) {
-                if( num.isHugeVal( newbound ) )
-                   return;
-
-                bool isint = probing_domain_flags[colid].test(
-                    ColFlag::kIntegral, ColFlag::kImplInt );
-
-                if( bndChg == BoundChange::kLower )
-                {
-                   if( isint )
-                      newbound = num.feasCeil( newbound );
-
-                   if( !probing_domain_flags[colid].test( ColFlag::kUbInf ) &&
-                       newbound > probing_upper_bounds[colid] )
-                   {
-                      if( num.isFeasGT( newbound,
-                                        probing_upper_bounds[colid] ) )
-                      {
-                         Message::debug( this,
-                                         "[{}:{}] probing on col {} with "
-                                         "val {} is infeasible\n",
-                                         __FILE__, __LINE__, probingCol,
-                                         probingValue );
-                         infeasible = true;
-                         return;
-                      }
-
-                      newbound = probing_upper_bounds[colid];
-                   }
-
-                   REAL delta = newbound - probing_lower_bounds[colid];
-                   bool finiteDomain =
-                       !probing_domain_flags[colid].test( ColFlag::kUbInf );
-
-                   REAL mindomred = isint ? minintdomred : mincontdomred;
-
-                   // Boundchanges on unbounded variables [lb, inf) or (-inf, ub]
-                   // are ignored since their fixing will probably not lead to
-                   // additional fixings nor infeasibility
-                   // but will trigger a huge sequence of bound changes
-                   if( probing_domain_flags[colid].test(
-                           ColFlag::kLbUseless ) ||
-                       ( finiteDomain && delta > 0 &&
-                         ( delta / ( probing_upper_bounds[colid] -
-                                     probing_lower_bounds[colid] ) >=
-                           mindomred ) ) )
-                      changeLb( colid, newbound );
-                }
-                else
-                {
-                   assert( bndChg == BoundChange::kUpper );
-                   if( isint )
-                      newbound = num.feasFloor( newbound );
-
-                   if( !probing_domain_flags[colid].test( ColFlag::kLbInf ) &&
-                       newbound < probing_lower_bounds[colid] )
-                   {
-                      if( num.isFeasLT( newbound,
-                                        probing_lower_bounds[colid] ) )
-                      {
-                         Message::debug( this,
-                                         "[{}:{}] probing on col {} with "
-                                         "val {} is infeasible\n",
-                                         __FILE__, __LINE__, probingCol,
-                                         probingValue );
-                         infeasible = true;
-                         return;
-                      }
-
-                      newbound = probing_lower_bounds[colid];
-                   }
-
-                   REAL delta = probing_upper_bounds[colid] - newbound;
-                   bool finiteDomain =
-                       !probing_domain_flags[colid].test( ColFlag::kLbInf );
-
-                   REAL mindomred = isint ? minintdomred : mincontdomred;
-
-                   // Boundchanges on unbounded variables [lb, inf) or (-inf, ub]
-                   // are ignored since their fixing will probably not lead to
-                   // additional fixings nor infeasibility
-                   // but will trigger a huge sequence of bound changes
-                   if( probing_domain_flags[colid].test(
-                           ColFlag::kUbUseless ) ||
-                       ( finiteDomain && delta > 0 &&
-                         ( delta / ( probing_upper_bounds[colid] -
-                                     probing_lower_bounds[colid] ) >=
-                           mindomred ) ) )
-                      changeUb( colid, newbound );
-                }
-             } );
+         propagate_row(num, candrow,
+                       rowvec.getValues(), rowvec.getIndices(), rowvec.getLength(),
+                       probing_activities[candrow], lhs[candrow], rhs[candrow],
+                       rflags[candrow], probing_lower_bounds, probing_upper_bounds,
+                       probing_domain_flags,
+                       boundChangeHandler);
          if( infeasible )
             return;
       }
