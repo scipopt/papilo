@@ -81,6 +81,7 @@ set(unit_tests
         "happy-path-aggregate-free-column"
         "presolve-activity-is-updated-correctly-huge-values"
         "dual-fix-is-rejected-after-bound-change-in-same-round"
+        "transaction-makes-space-for-new-entries"
 
         #ProblemUpdate
         "trivial-presolve-empty-row"

@@ -1216,6 +1216,10 @@ Presolve<REAL>::applyReductions( int p, const Reductions<REAL>& reductions_,
 
    msg.detailed( "Presolver {} applying \n", presolvers[p]->getName() );
 
+   // make space for the new matrix entries of all transactions at once
+   probUpdate.makeSpaceForNewEntries( reds.data(), reds.data() + reds.size(),
+                                      true );
+
    auto argument = presolvers[p]->getArgument();
    for( const auto& transaction : reductions_.getTransactions() )
    {
