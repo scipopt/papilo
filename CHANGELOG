@@ -9,6 +9,7 @@ Features
 - new Presolver GF2 (PAPILO_API_VERSION 13)
 - CliqueTable: store the cliques of the problem, including cliques extracted from knapsack constraints, and use them in Probing and CliqueProbing (PAPILO_API_VERSION 15)
 - CliqueProbing: detect substitutions for non-binary variables (PAPILO_API_VERSION 15)
+- new Presolver CliqueStrengthening (disabled by default): extends clique rows using the cliques of the CliqueTable and removes dominated ones (PAPILO_API_VERSION 16)
 
 Performance improvements
 ------------------------
@@ -35,12 +36,22 @@ Interface changes
 - Probing::set_numcliquefails() to set the parameter probing.numcliquefails (PAPILO_API_VERSION 12)
 - Probing::set_propagate_cliques(), Probing::set_initialbatchsize() and Probing::set_ratiocoveredcliquevars() (PAPILO_API_VERSION 15)
 - Problem::is_clique() was moved to CliqueMerging (PAPILO_API_VERSION 15)
+- ProblemUpdate::makeSpaceForNewEntries(), ConstraintMatrix::reserveSpace() and SparseStorage::reallocate() to make space for new matrix entries (PAPILO_API_VERSION 16)
+
+### Deprecated
+
+- CliqueMerging and its parameters cliquemerging.* are deprecated and will be removed in a future release; use CliqueStrengthening instead (PAPILO_API_VERSION 16)
 
 ### Changed parameters
 
 ### New parameters with default values
 
 - coefftightening.mincoefimprovement = 1e-06: minimal absolute decrease of a coefficient such that coefficient strengthening is applied (PAPILO_API_VERSION 14)
+- cliquestrengthening.enabled = 0: is presolver cliquestrengthening enabled (PAPILO_API_VERSION 16)
+- cliquestrengthening.maxcliquerowsize = 256: maximal length of a clique row to be extended (PAPILO_API_VERSION 16)
+- cliquestrengthening.maxcandidates = 512: maximal number of candidates for the extension of a clique row (PAPILO_API_VERSION 16)
+- cliquestrengthening.maxwork = 5000000000: maximal number of operations of a call (PAPILO_API_VERSION 16)
+- cliquestrengthening.maxcalls = 1: maximal number of calls (PAPILO_API_VERSION 16)
 - gf2.enabled = 1: is presolver gf2 enabled  [Boolean: {0,1}] (PAPILO_API_VERSION 13)
 - gf2.limit = 1000: Upper bound on the number of constraints considered during GF2 presolver processing (PAPILO_API_VERSION 13)
 - probing.maxCliqueLength = 150: maximal size of cliques that are probed on (PAPILO_API_VERSION 12)
@@ -89,6 +100,7 @@ Fixed bugs
 - OpbWriter: write the objective of the reduced problem if VeriPB is enabled and the original problem has an objective
 - Parser: detect the file format by the file ending (ignoring .gz/.bz2) instead of searching for ".mps"/".opb" anywhere in the filename
 - ProblemUpdate: store redundant rows for postsolve and in the certificate only once
+- ProblemUpdate: make space in the matrix for the new entries of the transactions of a presolver before they are applied, by shifting rows or else by reallocating the storage, to avoid partially applied transactions that are reported as rejected
 - ProblemUpdate: skip probing reasoning in the certificate for columns that became inactive in the meantime
 - Probing: pass the probing column as the cause of implied bound changes to the certificate
 - SingletonStuffing: disable primal-only reductions if VeriPB is enabled
@@ -109,15 +121,9 @@ Fixed bugs
 
 @section RN303 PaPILO 3.0.3
 
-Features
---------
-
-- CliqueStrengthening: new presolver (disabled by default) that builds a conflict graph from all rows, including complemented binaries, extends each clique row greedily by binaries that conflict with all of its binaries, and removes the clique rows contained in an extended row
-
 Fixed bugs
 ----------
 
-- ProblemUpdate: make space in the matrix for the new entries of the transactions of a presolver before they are applied, by shifting rows or else by reallocating the storage, to avoid partially applied transactions that are reported as rejected
 - SimplifyInequalities: exclude int64_t boundaries from gcd calculation to avoid type exception
 - SingletonStuffing: add infeasibility check for integral equations before substituting a singleton integral column
 - DualFix: lock column bounds and rows when fixing a column to avoid fixing to a bound that was changed by another presolver in the same round (#99)

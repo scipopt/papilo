@@ -114,7 +114,9 @@ setupProblem( int ncols, const Vec<Row>& rows,
    pb.setColNameAll( columnNames );
    pb.setRowNameAll( rowNames );
    pb.setProblemName( "matrix for testing clique strengthening" );
-   return pb.build();
+   Problem<double> problem = pb.build();
+   problem.init_clique_table( Num<double>{} );
+   return problem;
 }
 
 /// the reductions of a call, sorted by kind
@@ -127,6 +129,8 @@ struct Result
    std::map<std::pair<int, int>, double> entries;
    std::map<int, double> newrhs;
    std::map<int, double> newlhs;
+   std::set<int> lhsinf;
+   std::set<int> rhsinf;
    std::set<int> lockedrows;
    /// columns whose bounds are locked
    std::set<int> lockedcols;
@@ -165,6 +169,10 @@ run( Problem<double>& problem )
          result.newrhs[red.row] = red.newval;
       else if( red.row >= 0 && red.col == RowReduction::LHS )
          result.newlhs[red.row] = red.newval;
+      else if( red.row >= 0 && red.col == RowReduction::LHS_INF )
+         result.lhsinf.insert( red.row );
+      else if( red.row >= 0 && red.col == RowReduction::RHS_INF )
+         result.rhsinf.insert( red.row );
       else if( red.row >= 0 && red.col == RowReduction::LOCKED )
          result.lockedrows.insert( red.row );
       else if( red.col >= 0 && red.row == ColReduction::BOUNDS_LOCKED )
@@ -221,6 +229,47 @@ TEST_CASE( "clique-strengthening-conflicts-of-other-rows", "[presolve]" )
    REQUIRE( result.entries.at( { 0, 2 } ) == 1.0 );
    REQUIRE( result.redundant == std::set<int>{ 2 } );
    REQUIRE( result.lockedrows.count( 1 ) == 0 );
+}
+
+TEST_CASE( "clique-strengthening-without-clique-table", "[presolve]" )
+{
+   // without a clique table, no row is extended, but x0 + x1 <= 1 is still
+   // removed as x0 + x1 + x2 <= 1 contains it
+   Problem<double> problem = setupProblem(
+       4, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+            lessEqual( { { 0, 1.0 }, { 1, 1.0 }, { 2, 1.0 } }, 1.0 ),
+            lessEqual( { { 0, 1.0 }, { 3, 1.0 } }, 1.0 ),
+            lessEqual( { { 1, 1.0 }, { 3, 1.0 } }, 1.0 ),
+            lessEqual( { { 2, 1.0 }, { 3, 1.0 } }, 1.0 ) } );
+   problem.setCliqueTable( CliqueTable{} );
+
+   Result result = run( problem );
+
+   REQUIRE( result.nextended == 0 );
+   REQUIRE( result.nremoved == 1 );
+   REQUIRE( result.entries.empty() );
+   REQUIRE( result.redundant == std::set<int>{ 0 } );
+}
+
+TEST_CASE( "clique-strengthening-ignores-changed-columns", "[presolve]" )
+{
+   // the triangle of clique-strengthening-edges, but the clique table is
+   // outdated for x2, so no row is extended
+   for( bool removed : { true, false } )
+   {
+      Problem<double> problem =
+          setupProblem( 3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                             lessEqual( { { 0, 1.0 }, { 2, 1.0 } }, 1.0 ),
+                             lessEqual( { { 1, 1.0 }, { 2, 1.0 } }, 1.0 ) } );
+      if( removed )
+         problem.notify_CliqueTable_about_substituted_column( 2 );
+      else
+         problem.getUpperBounds()[2] = 2.0;
+
+      Result result = run( problem );
+
+      REQUIRE( result.status == PresolveStatus::kUnchanged );
+   }
 }
 
 TEST_CASE( "clique-strengthening-complemented-literal", "[presolve]" )
@@ -283,6 +332,53 @@ TEST_CASE( "clique-strengthening-greater-equal", "[presolve]" )
    REQUIRE( result.entries.at( { 0, 2 } ) == -1.0 );
    REQUIRE( result.newlhs.at( 0 ) == -1.0 );
    REQUIRE( result.redundant == std::set<int>{ 1, 2 } );
+}
+
+TEST_CASE( "clique-strengthening-ranged-rows", "[presolve]" )
+{
+   // x0, x1 and 1 - x2 form a clique, as in
+   // clique-strengthening-complemented-literal
+   const Vec<Row> edges{ lessEqual( { { 0, 1.0 }, { 2, -1.0 } }, 0.0 ),
+                         lessEqual( { { 1, 1.0 }, { 2, -1.0 } }, 0.0 ) };
+
+   SECTION( "redundant left-hand side" )
+   {
+      // 0 <= x0 + x1 <= 1 becomes x0 + x1 - x2 <= 0
+      Problem<double> problem = setupProblem(
+          3, { Row{ { { 0, 1.0 }, { 1, 1.0 } }, 0.0, 1.0, false, false },
+               edges[0], edges[1] } );
+      Result result = run( problem );
+      REQUIRE( result.nextended == 1 );
+      REQUIRE( result.redundant == std::set<int>{ 1, 2 } );
+      REQUIRE( result.newrhs.at( 0 ) == 0.0 );
+      REQUIRE( result.lhsinf == std::set<int>{ 0 } );
+      REQUIRE( result.rhsinf.empty() );
+   }
+
+   SECTION( "redundant right-hand side" )
+   {
+      // -1 <= -x0 - x1 <= 0 becomes -x0 - x1 + x2 >= 0
+      Problem<double> problem = setupProblem(
+          3, { Row{ { { 0, -1.0 }, { 1, -1.0 } }, -1.0, 0.0, false, false },
+               edges[0], edges[1] } );
+      Result result = run( problem );
+      REQUIRE( result.nextended == 1 );
+      REQUIRE( result.redundant == std::set<int>{ 1, 2 } );
+      REQUIRE( result.newlhs.at( 0 ) == 0.0 );
+      REQUIRE( result.rhsinf == std::set<int>{ 0 } );
+      REQUIRE( result.lhsinf.empty() );
+   }
+
+   SECTION( "equation" )
+   {
+      // x0 + x1 = 1 is no clique row, as its left-hand side is needed
+      Problem<double> problem = setupProblem(
+          2, { Row{ { { 0, 1.0 }, { 1, 1.0 } }, 1.0, 1.0, false, false },
+               lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ) } );
+      Result result = run( problem );
+      REQUIRE( result.nextended == 0 );
+      REQUIRE( result.redundant.count( 0 ) == 0 );
+   }
 }
 
 TEST_CASE( "clique-strengthening-contained-row", "[presolve]" )
@@ -525,13 +621,13 @@ TEST_CASE( "conflict-graph-extends-clique", "[presolve]" )
    // with 0 and 1 and with each other, so they extend the clique {0, 1}
    ConflictGraph graph( 4 );
    const int a[] = { 0, 1, 2 };
-   const int b[] = { 2, 3 };
+   const int b[] = { 2, 3, 0 };
    const int c[] = { 1, 3 };
-   const int d[] = { 5 };
+   const int d[] = { 5, 0 };
    graph.addClique( a, 3 );
-   graph.addClique( b, 2, 0 );
+   graph.addClique( b, 3 );
    graph.addClique( c, 2 );
-   graph.addClique( d, 1, 0 );
+   graph.addClique( d, 2 );
    REQUIRE( graph.getNCliques() == 4 );
    REQUIRE( graph.getSize() == 10 );
 

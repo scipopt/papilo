@@ -297,9 +297,12 @@ set(unit_tests
    #CliqueStrengthening
         "clique-strengthening-edges"
         "clique-strengthening-conflicts-of-other-rows"
+        "clique-strengthening-without-clique-table"
+        "clique-strengthening-ignores-changed-columns"
         "clique-strengthening-complemented-literal"
         "clique-strengthening-keeps-rows-that-fix"
         "clique-strengthening-greater-equal"
+        "clique-strengthening-ranged-rows"
         "clique-strengthening-contained-row"
         "clique-strengthening-no-clique"
         "clique-strengthening-apply"

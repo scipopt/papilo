@@ -27,8 +27,10 @@
 namespace papilo
 {
 
+#ifndef PAPILO_HEADER_ONLY
 template class CliqueStrengthening<double>;
 template class CliqueStrengthening<Quad>;
 template class CliqueStrengthening<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 } // namespace papilo

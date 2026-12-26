@@ -25,9 +25,9 @@
 #ifndef _PAPILO_MISC_CONFLICT_GRAPH_HPP_
 #define _PAPILO_MISC_CONFLICT_GRAPH_HPP_
 
-#include "papilo/external/pdqsort/pdqsort.h"
 #include "papilo/misc/Vec.hpp"
 #include <algorithm>
+#include <boost/sort/pdqsort/pdqsort.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -65,10 +65,10 @@ class ConflictGraph
       return literal < ncols ? literal + ncols : literal - ncols;
    }
 
-   /// adds the clique of the literals lits[0], ..., lits[n - 1] and, if
-   /// extra >= 0, of the literal extra; not after build()
+   /// adds the clique of the literals lits[0], ..., lits[n - 1]; not after
+   /// build()
    void
-   addClique( const int* lits, int n, int extra = -1 );
+   addClique( const int* lits, int n );
 
    /// the number of cliques
    int
@@ -207,10 +207,8 @@ class ConflictGraph
 };
 
 inline void
-ConflictGraph::addClique( const int* lits, int n, int extra )
+ConflictGraph::addClique( const int* lits, int n )
 {
-   if( extra >= 0 )
-      cliquelits.push_back( extra );
    cliquelits.insert( cliquelits.end(), lits, lits + n );
    cliquestart.push_back( (int)cliquelits.size() );
 }
@@ -331,7 +329,7 @@ ConflictGraph::keepCovering( const int* lits, int nlits, std::int64_t& work )
       for( int p = litstart[lits[k]]; p < litstart[lits[k] + 1]; ++p )
          litincliques.emplace_back( litcliques[p], lits[k] );
    work += 2 * (std::int64_t)litincliques.size();
-   pdqsort( litincliques.begin(), litincliques.end() );
+   boost::sort::pdqsort( litincliques.begin(), litincliques.end() );
    nextStamp( touched, touchstamp );
    for( int p = 0; p < (int)litincliques.size(); ++p )
    {
@@ -387,7 +385,7 @@ ConflictGraph::greedyBitsets( std::size_t first, Vec<int>& newlits,
       for( int q = litstart[v]; q < litstart[v + 1]; ++q )
          candidateincliques.emplace_back( litcliques[q], i );
    }
-   pdqsort( candidateincliques.begin(), candidateincliques.end() );
+   boost::sort::pdqsort( candidateincliques.begin(), candidateincliques.end() );
 
    adjacency.assign( (std::size_t)n * words, 0 );
    bits.assign( words, 0 );
@@ -496,7 +494,7 @@ ConflictGraph::extendClique( const int* clique, int size, int maxcandidates,
       others.push_back( clique[k] );
       othercliques += getNCliquesOf( clique[k] );
    }
-   pdqsort( others.begin(), others.end(),
+   boost::sort::pdqsort( others.begin(), others.end(),
             [&]( int a, int b )
             {
                return degree[a] < degree[b] ||
@@ -528,7 +526,7 @@ ConflictGraph::extendClique( const int* clique, int size, int maxcandidates,
    // greedy extension by decreasing degree: add the next candidate and keep
    // its neighbours, until doing this for the candidates left is more
    // expensive than the adjacency among them
-   pdqsort( candidates.begin(), candidates.end(),
+   boost::sort::pdqsort( candidates.begin(), candidates.end(),
             [&]( int a, int b )
             {
                return degree[a] > degree[b] ||

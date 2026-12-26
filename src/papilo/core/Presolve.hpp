@@ -561,6 +561,9 @@ Presolve<REAL>::apply( Problem<REAL>& problem, bool store_dual_postsolve )
          {
             if( presolvers[i]->initialize( problem, presolveOptions ) )
                probUpdate.observeCompress( presolvers[i].get() );
+            if( presolvers[i]->getName().compare( "cliquemerging" ) == 0 )
+               msg.warn( "The presolver cliquemerging is deprecated and will "
+                         "be removed. Use cliquestrengthening instead.\n" );
          }
       }
 

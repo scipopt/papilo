@@ -111,6 +111,7 @@ else()
       papilo/presolvers/Sparsify.cpp
       papilo/presolvers/SimplifyInequalities.cpp
       papilo/presolvers/CliqueMerging.cpp
+      papilo/presolvers/CliqueStrengthening.cpp
       ${roundingsat_source_files}
       )
    set_target_properties(libpapilo-core PROPERTIES
@@ -212,6 +213,7 @@ foreach(header_file
       papilo/misc/Alloc.hpp
       papilo/misc/Array.hpp
       papilo/misc/compress_vector.hpp
+      papilo/misc/ConflictGraph.hpp
       papilo/misc/DependentRows.hpp
       papilo/misc/Flags.hpp
       papilo/misc/fmt.hpp
@@ -256,6 +258,7 @@ foreach(header_file
       papilo/presolvers/SingletonStuffing.hpp
       papilo/presolvers/Sparsify.hpp
       papilo/presolvers/CliqueMerging.hpp
+      papilo/presolvers/CliqueStrengthening.hpp
       papilo/external/fmt/args.h
       papilo/external/fmt/base.h
       papilo/external/fmt/chrono.h

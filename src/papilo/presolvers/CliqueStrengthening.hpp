@@ -26,13 +26,15 @@
 #define _PAPILO_PRESOLVERS_CLIQUE_STRENGTHENING_HPP_
 
 #include "papilo/Config.hpp"
+#include "papilo/core/CliqueTable.hpp"
+#include "papilo/core/Literal.hpp"
 #include "papilo/core/PresolveMethod.hpp"
 #include "papilo/core/Problem.hpp"
 #include "papilo/core/ProblemUpdate.hpp"
-#include "papilo/external/pdqsort/pdqsort.h"
 #include "papilo/misc/ConflictGraph.hpp"
 #include "papilo/misc/Vec.hpp"
 #include <algorithm>
+#include <boost/sort/pdqsort/pdqsort.hpp>
 #include <cstdint>
 #include <limits>
 
@@ -40,7 +42,7 @@ namespace papilo
 {
 
 /**
- * The clique rows of a problem for CliqueStrengthening: the one-sided rows on
+ * The clique rows of a problem for CliqueStrengthening: the rows on
  * binary columns that are equivalent to the sum of their literals being at
  * most one, with their literals, numbered as in ConflictGraph, in increasing
  * order. It finds the clique rows that a clique contains, and does not depend
@@ -50,7 +52,7 @@ class CliqueRows
 {
  public:
    /// adds a clique row: the given row of the problem, whose right-hand side
-   /// is finite if rhs is set and else its left-hand side, with the literals
+   /// gives the clique if rhs is set and else its left-hand side, with the literals
    /// rowlits[0], ..., rowlits[n - 1]; not after build()
    void
    add( int row, bool rhs, const int* rowlits, int n );
@@ -69,8 +71,8 @@ class CliqueRows
       return rows[r];
    }
 
-   /// whether clique row r has a finite right-hand side, else a finite
-   /// left-hand side
+   /// whether the right-hand side of clique row r gives the clique, else its
+   /// left-hand side; the other side is infinite or redundant
    bool
    isRhs( int r ) const
    {
@@ -198,13 +200,13 @@ CliqueRows::getOrder() const
    Vec<int> order( getNRows() );
    for( int r = 0; r < getNRows(); ++r )
       order[r] = r;
-   pdqsort( order.begin(), order.end(),
-            [&]( int a, int b )
-            {
-               const int la = getSize( a );
-               const int lb = getSize( b );
-               return la > lb || ( la == lb && a < b );
-            } );
+   boost::sort::pdqsort( order.begin(), order.end(),
+                         [&]( int a, int b )
+                         {
+                            const int la = getSize( a );
+                            const int lb = getSize( b );
+                            return la > lb || ( la == lb && a < b );
+                         } );
    return order;
 }
 
@@ -272,12 +274,12 @@ CliqueRows::findContained( int r, const Vec<int>& newlits, Vec<int>& contained,
  * extended cliques contain.
  *
  * The conflict graph has a node for each binary variable x and for its
- * complement 1 - x. It is built from all rows, not only from the clique rows:
- * two literals conflict if their weights in a row side, after the other
- * variables are moved to their bounds that minimize the activity, exceed the
- * side. For example, 3 x1 + 4 x2 + 4 x3 + y <= 7 with y >= 0 gives the clique
- * {x2, x3}, and x1 - x2 <= 0 gives the clique {x1, 1 - x2}. The graph stores
- * the cliques of each row side, not the edges.
+ * complement 1 - x. Its cliques are those of the clique table of the problem,
+ * which is filled from all rows, not only from the clique rows, at the start of
+ * presolving. For example, 3 x1 + 4 x2 + 4 x3 + y <= 7 with y >= 0 gives the
+ * clique {x2, x3}, and x1 - x2 <= 0 gives the clique {x1, 1 - x2}. Without a
+ * clique table, the clique rows are not extended, but clique rows that other
+ * clique rows contain are still removed.
  *
  * A clique row such as x1 + x2 <= 1 is then extended greedily: the candidates
  * are the literals that conflict with all of its literals, taken by decreasing
@@ -292,8 +294,7 @@ CliqueRows::findContained( int r, const Vec<int>& newlits, Vec<int>& contained,
  * The parts that do not depend on the number type are in classes of their
  * own: the conflict graph and the greedy extension in ConflictGraph, the
  * clique rows and the search for the clique rows that a clique contains in
- * CliqueRows. This class finds the cliques of the rows and writes the
- * reductions.
+ * CliqueRows. This class finds the clique rows and writes the reductions.
  *
  * Each extended row and the rows it removes form a transaction of their own,
  * which is valid without the others. It locks the bounds of the columns of the
@@ -302,9 +303,10 @@ CliqueRows::findContained( int r, const Vec<int>& newlits, Vec<int>& contained,
  * transactions before they are applied, by shifting other rows or else by
  * reallocating the storage.
  *
- * This is the conflict-based preprocessing of Brito and Santos that COIN-OR
- * Cbc and SYMPHONY use (CglCliqueStrengthening with the max-degree greedy
- * extension), with the conflict detection of the COIN-OR conflict graph.
+ * The method is based on the conflict-based preprocessing of Brito and Santos
+ * (https://doi.org/10.1016/j.cor.2020.105176), which is also used in COIN-OR
+ * Cbc and SYMPHONY by the class CglCliqueStrengthening, see
+ * https://github.com/coin-or/Cgl/tree/master/src/CglCliqueStrengthening.
  */
 template <typename REAL>
 class CliqueStrengthening : public PresolveMethod<REAL>
@@ -314,8 +316,6 @@ class CliqueStrengthening : public PresolveMethod<REAL>
    int maxcliquerowsize = 256;
    /// maximal number of candidates for the greedy extension of a row
    int maxcandidates = 512;
-   /// maximal number of literals that the cliques of the conflict graph store
-   std::int64_t maxgraphsize = 10000000;
    /// maximal number of elementary operations of a call
    std::int64_t maxwork = 5000000000;
    /// maximal number of calls
@@ -349,12 +349,6 @@ class CliqueStrengthening : public PresolveMethod<REAL>
                              maxcandidates, 1,
                              std::numeric_limits<int>::max() );
 
-      paramSet.addParameter( "cliquestrengthening.maxgraphsize",
-                             "maximal number of literals in the cliques of the "
-                             "conflict graph",
-                             maxgraphsize, std::int64_t{ 0 },
-                             std::numeric_limits<std::int64_t>::max() );
-
       paramSet.addParameter( "cliquestrengthening.maxwork",
                              "maximal number of operations of a call", maxwork,
                              std::int64_t{ 0 },
@@ -367,12 +361,10 @@ class CliqueStrengthening : public PresolveMethod<REAL>
 
    void
    setParameters( int maxCliqueRowSize, int maxCandidates,
-                  std::int64_t maxGraphSize, std::int64_t maxWork,
-                  int maxCalls = 1 )
+                  std::int64_t maxWork, int maxCalls = 1 )
    {
       maxcliquerowsize = maxCliqueRowSize;
       maxcandidates = maxCandidates;
-      maxgraphsize = maxGraphSize;
       maxwork = maxWork;
       maxcalls = maxCalls;
    }
@@ -404,27 +396,23 @@ class CliqueStrengthening : public PresolveMethod<REAL>
       REAL weight;
    };
 
-   /// writes the side mult * row <= bound with the binary variables as
-   /// literals with positive weights, the literal of column j being j for
-   /// x_j and ncols + j for 1 - x_j, and the other variables at the bounds
-   /// that minimize the activity; returns false if these bounds are infinite
-   /// or a column is inactive, or if binaryonly is set and the row has a
-   /// variable that is not binary
+   /// writes the side mult * row <= bound with its variables as literals with
+   /// positive weights, the literal of column j being j for x_j and ncols + j
+   /// for 1 - x_j; returns false if a variable of the row is not binary
    bool
    getKnapsack( const Problem<REAL>& problem, int row, const REAL& mult,
-                const REAL& bound, bool binaryonly, Vec<Term>& terms,
-                REAL& capacity ) const;
+                const REAL& bound, Vec<Term>& terms, REAL& capacity ) const;
 
    /// adds the clique rows of the problem to cliquerows
    void
    findCliqueRows( const Problem<REAL>& problem, const Num<REAL>& num,
                    CliqueRows& cliquerows, std::int64_t& work ) const;
 
-   /// adds the cliques of the row sides to the conflict graph, until it has
-   /// more than maxgraphsize literals
+   /// adds the cliques of the clique table to the conflict graph, without the
+   /// literals of columns that are removed from the table or not binary anymore
    void
-   buildConflictGraph( const Problem<REAL>& problem, const Num<REAL>& num,
-                       ConflictGraph& graph, std::int64_t& work ) const;
+   buildConflictGraph( const Problem<REAL>& problem, ConflictGraph& graph,
+                       std::int64_t& work ) const;
 
    /// adds the transaction that replaces clique row r by the clique of its
    /// literals and the literals newlits, unless newlits is empty, and that
@@ -447,25 +435,20 @@ class CliqueStrengthening : public PresolveMethod<REAL>
    }
 };
 
-#ifdef PAPILO_USE_EXTERN_TEMPLATES
-extern template class CliqueStrengthening<double>;
-extern template class CliqueStrengthening<Quad>;
-extern template class CliqueStrengthening<Rational>;
-#endif
+#ifndef PAPILO_HEADER_ONLY
+extern template class PAPILO_EXPORT_TEMPLATE CliqueStrengthening<double>;
+extern template class PAPILO_EXPORT_TEMPLATE CliqueStrengthening<Quad>;
+extern template class PAPILO_EXPORT_TEMPLATE CliqueStrengthening<Rational>;
+#endif /* !PAPILO_HEADER_ONLY */
 
 template <typename REAL>
 bool
 CliqueStrengthening<REAL>::getKnapsack( const Problem<REAL>& problem, int row,
                                         const REAL& mult, const REAL& bound,
-                                        bool binaryonly, Vec<Term>& terms,
-                                        REAL& capacity ) const
+                                        Vec<Term>& terms, REAL& capacity ) const
 {
-   const ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix();
-   const Vec<REAL>& lbs = problem.getLowerBounds();
-   const Vec<REAL>& ubs = problem.getUpperBounds();
-   const Vec<ColFlags>& cflags = problem.getColFlags();
    const int ncols = problem.getNCols();
-   const auto rowvec = matrix.getRowCoefficients( row );
+   const auto rowvec = problem.getConstraintMatrix().getRowCoefficients( row );
    const int* indices = rowvec.getIndices();
    const REAL* values = rowvec.getValues();
    const int length = rowvec.getLength();
@@ -478,36 +461,16 @@ CliqueStrengthening<REAL>::getKnapsack( const Problem<REAL>& problem, int row,
       const int col = indices[k];
       const REAL coef = mult * values[k];
 
-      if( cflags[col].test( ColFlag::kInactive ) )
-         return false;
-
-      if( isBinary( problem, col ) )
-      {
-         if( coef > 0 )
-            terms.push_back( Term{ col, coef } );
-         else if( coef < 0 )
-         {
-            // coef x = coef - coef (1 - x)
-            terms.push_back( Term{ col + ncols, -coef } );
-            capacity -= coef;
-         }
-         continue;
-      }
-
-      if( binaryonly )
+      if( !isBinary( problem, col ) )
          return false;
 
       if( coef > 0 )
-      {
-         if( cflags[col].test( ColFlag::kLbInf ) )
-            return false;
-         capacity -= coef * lbs[col];
-      }
+         terms.push_back( Term{ posLit( col, ncols ), coef } );
       else if( coef < 0 )
       {
-         if( cflags[col].test( ColFlag::kUbInf ) )
-            return false;
-         capacity -= coef * ubs[col];
+         // coef x = coef - coef (1 - x)
+         terms.push_back( Term{ negLit( col, ncols ), -coef } );
+         capacity -= coef;
       }
    }
 
@@ -530,22 +493,27 @@ CliqueStrengthening<REAL>::findCliqueRows( const Problem<REAL>& problem,
    Vec<int> lits;
    REAL capacity;
 
-   for( int row = 0; row < matrix.getNRows(); ++row )
+   // whether the literals of the side form a clique and the side has no other
+   // consequence, and the other side, if finite, is redundant
+   auto isCliqueSide = [&]( int row, bool isrhs )
    {
-      if( rflags[row].test( RowFlag::kRedundant ) || rowsizes[row] < 2 ||
-          rflags[row].test( RowFlag::kLhsInf ) ==
-              rflags[row].test( RowFlag::kRhsInf ) )
-         continue;
+      if( rflags[row].test( isrhs ? RowFlag::kRhsInf : RowFlag::kLhsInf ) )
+         return false;
 
-      const bool isrhs = !rflags[row].test( RowFlag::kRhsInf );
       work += rowsizes[row];
       if( !getKnapsack( problem, row, isrhs ? REAL{ 1 } : REAL{ -1 },
-                        isrhs ? rhs[row] : -lhs[row], true, terms, capacity ) )
-         continue;
+                        isrhs ? rhs[row] : -lhs[row], terms, capacity ) )
+         return false;
 
       const int n = (int)terms.size();
       if( n < 2 || n != rowsizes[row] )
-         continue;
+         return false;
+
+      // the row is at distance capacity from the side if all literals are
+      // zero, which must satisfy the other side
+      if( !rflags[row].test( RowFlag::kLhsInf, RowFlag::kRhsInf ) &&
+          !num.isFeasLE( capacity, rhs[row] - lhs[row] ) )
+         return false;
 
       // the two smallest weights must conflict and no weight may exceed
       // the capacity, else the row also fixes variables
@@ -567,37 +535,8 @@ CliqueStrengthening<REAL>::findCliqueRows( const Problem<REAL>& problem,
          if( w > maxweight )
             maxweight = w;
       }
-      if( !num.isFeasGT( min1 + min2, capacity ) ||
-          !num.isFeasLE( maxweight, capacity ) )
-         continue;
-
-      lits.clear();
-      for( const Term& t : terms )
-         lits.push_back( t.literal );
-      cliquerows.add( row, isrhs, lits.data(), n );
-   }
-}
-
-template <typename REAL>
-void
-CliqueStrengthening<REAL>::buildConflictGraph( const Problem<REAL>& problem,
-                                               const Num<REAL>& num,
-                                               ConflictGraph& graph,
-                                               std::int64_t& work ) const
-{
-   const ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix();
-   const Vec<RowFlags>& rflags = matrix.getRowFlags();
-   const Vec<REAL>& lhs = matrix.getLeftHandSides();
-   const Vec<REAL>& rhs = matrix.getRightHandSides();
-   const Vec<int>& rowsizes = matrix.getRowSizes();
-   Vec<Term> terms;
-   Vec<int> lits;
-   REAL capacity;
-
-   auto by_weight = []( const Term& a, const Term& b )
-   {
-      return a.weight < b.weight ||
-             ( a.weight == b.weight && a.literal < b.literal );
+      return num.isFeasGT( min1 + min2, capacity ) &&
+             num.isFeasLE( maxweight, capacity );
    };
 
    for( int row = 0; row < matrix.getNRows(); ++row )
@@ -605,75 +544,44 @@ CliqueStrengthening<REAL>::buildConflictGraph( const Problem<REAL>& problem,
       if( rflags[row].test( RowFlag::kRedundant ) || rowsizes[row] < 2 )
          continue;
 
-      for( int side = 0; side < 2; ++side )
+      const bool isrhs = isCliqueSide( row, true );
+      if( !isrhs && !isCliqueSide( row, false ) )
+         continue;
+
+      lits.clear();
+      for( const Term& t : terms )
+         lits.push_back( t.literal );
+      cliquerows.add( row, isrhs, lits.data(), (int)lits.size() );
+   }
+}
+
+template <typename REAL>
+void
+CliqueStrengthening<REAL>::buildConflictGraph( const Problem<REAL>& problem,
+                                               ConflictGraph& graph,
+                                               std::int64_t& work ) const
+{
+   const CliqueTable& cliquetable = problem.getCliqueTable();
+   const int ncols = problem.getNCols();
+
+   // the table is empty if it was not initialized
+   if( cliquetable.nCliques() == 0 || cliquetable.ncols() != ncols )
+      return;
+
+   Vec<int> lits;
+   for( int c = 0; c < cliquetable.nCliques(); ++c )
+   {
+      const auto clique = cliquetable.getClique( c );
+      lits.clear();
+      for( const int literal : clique )
       {
-         REAL mult;
-         REAL bound;
-         if( side == 0 )
-         {
-            if( rflags[row].test( RowFlag::kRhsInf ) )
-               continue;
-            mult = 1;
-            bound = rhs[row];
-         }
-         else
-         {
-            if( rflags[row].test( RowFlag::kLhsInf ) )
-               continue;
-            mult = -1;
-            bound = -lhs[row];
-         }
-
-         work += rowsizes[row];
-         if( !getKnapsack( problem, row, mult, bound, false, terms, capacity ) )
-            continue;
-
-         const int n = (int)terms.size();
-         if( n < 2 )
-            continue;
-
-         pdqsort( terms.begin(), terms.end(), by_weight );
-
-         if( !num.isFeasGT( terms[n - 1].weight + terms[n - 2].weight,
-                            capacity ) )
-            continue;
-
-         lits.clear();
-         for( const Term& t : terms )
-            lits.push_back( t.literal );
-
-         // the literals from first on conflict with each other
-         int first = n - 2;
-         while( first > 0 &&
-                num.isFeasGT( terms[first - 1].weight + terms[first].weight,
-                              capacity ) )
-            --first;
-         graph.addClique( lits.data() + first, n - first );
-
-         // each smaller literal conflicts with a suffix of these
-         for( int j = first - 1; j >= 0; --j )
-         {
-            if( !num.isFeasGT( terms[j].weight + terms[n - 1].weight,
-                               capacity ) )
-               break;
-            int lo = first;
-            int hi = n - 1;
-            while( lo < hi )
-            {
-               const int mid = ( lo + hi ) / 2;
-               if( num.isFeasGT( terms[j].weight + terms[mid].weight,
-                                 capacity ) )
-                  hi = mid;
-               else
-                  lo = mid + 1;
-            }
-            graph.addClique( lits.data() + lo, n - lo, lits[j] );
-         }
-         work += n;
-
-         if( graph.getSize() > maxgraphsize )
-            return;
+         const int col = varFromLit( literal, ncols ).first;
+         if( !cliquetable.isColumnRemoved( col ) && isBinary( problem, col ) )
+            lits.push_back( literal );
       }
+      work += (std::int64_t)clique.size();
+      if( lits.size() >= 2 )
+         graph.addClique( lits.data(), (int)lits.size() );
    }
 }
 
@@ -730,14 +638,19 @@ CliqueStrengthening<REAL>::addTransaction( const Problem<REAL>& problem,
       for( int a : newlits )
          change( a, false );
 
+      // the other side is redundant, but may not be for the new entries
       if( cliquerows.isRhs( r ) )
       {
+         if( !matrix.getRowFlags()[row].test( RowFlag::kLhsInf ) )
+            reductions.changeRowLHSInf( row );
          const REAL newrhs = REAL( 1 - ncomplemented );
          if( newrhs != matrix.getRightHandSides()[row] )
             reductions.changeRowRHS( row, newrhs );
       }
       else
       {
+         if( !matrix.getRowFlags()[row].test( RowFlag::kRhsInf ) )
+            reductions.changeRowRHSInf( row );
          const REAL newlhs = REAL( ncomplemented - 1 );
          if( newlhs != matrix.getLeftHandSides()[row] )
             reductions.changeRowLHS( row, newlhs );
@@ -778,9 +691,8 @@ CliqueStrengthening<REAL>::execute( const Problem<REAL>& problem,
       return PresolveStatus::kUnchanged;
    cliquerows.build( 2 * ncols, work );
 
-   // each clique row gives a clique, so the graph has one
    ConflictGraph graph( ncols );
-   buildConflictGraph( problem, num, graph, work );
+   buildConflictGraph( problem, graph, work );
    graph.build( work );
 
    // a transaction for each row, as each extension and its removed rows are

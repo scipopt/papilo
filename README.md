@@ -259,6 +259,44 @@ PostsolveStatus status = result.postsolve.undo(reducedsol, origsol, postsolve_st
 The value of `status` is `PostsolveStatus::kOk` if everything worked or `PostsolveStatus::kFail` otherwise.
 If everything worked then the vector `origsol.primal` contains the primal solution values in the original problem space.
 
+# Presolve methods
+
+The following table lists the default presolvers of PaPILO with publications that describe the methods. The implementation in PaPILO may differ in details.
+The name is the prefix of the parameters of the presolver, e.g. `probing.enabled`. Presolvers marked with * are disabled by default.
+
+| Presolver | Name | Description | References |
+|---|---|---|---|
+| [SingletonCols](src/papilo/presolvers/SingletonCols.hpp) | `colsingleton` | substitutes free and implied free column singletons | [[1]](#ref-1) §4.5 |
+| [CoefficientStrengthening](src/papilo/presolvers/CoefficientStrengthening.hpp) | `coefftightening` | strengthens coefficients of integral variables in inequalities | [[1]](#ref-1) §3.3, [[2]](#ref-2) |
+| [ConstraintPropagation](src/papilo/presolvers/ConstraintPropagation.hpp) | `propagation` | tightens variable bounds using row activities | [[1]](#ref-1) §3.2, [[2]](#ref-2) |
+| [FixContinuous](src/papilo/presolvers/FixContinuous.hpp) | `fixcontinuous` | fixes continuous variables whose bounds are very close | &ndash; |
+| [SimpleProbing](src/papilo/presolvers/SimpleProbing.hpp) | `simpleprobing` | probes on binary variables in a single equation | [[1]](#ref-1) §3.6 |
+| [ParallelRowDetection](src/papilo/presolvers/ParallelRowDetection.hpp) | `parallelrows` | merges parallel rows | [[1]](#ref-1) §5.2 |
+| [ParallelColDetection](src/papilo/presolvers/ParallelColDetection.hpp) | `parallelcols` | merges parallel columns | [[1]](#ref-1) §6.3 |
+| [SingletonStuffing](src/papilo/presolvers/SingletonStuffing.hpp) | `stuffing` | fixes or substitutes singleton columns, including penalty variables | [[3]](#ref-3) §3, [[1]](#ref-1) §6.2 |
+| [DualFix](src/papilo/presolvers/DualFix.hpp) | `dualfix` | fixes variables and strengthens bounds by dual arguments | [[1]](#ref-1) §4.4 |
+| [SimplifyInequalities](src/papilo/presolvers/SimplifyInequalities.hpp) | `simplifyineq` | removes unnecessary variables from inequalities and tightens sides by the greatest common divisor | [[1]](#ref-1) §3.5 |
+| [SimpleSubstitution](src/papilo/presolvers/SimpleSubstitution.hpp) | `doubletoneq` | aggregates variables in equations with two variables | [[4]](#ref-4) §10.1.1 |
+| [CliqueMerging](src/papilo/presolvers/CliqueMerging.hpp) | `cliquemerging` * | **deprecated**, use CliqueStrengthening instead; extends set packing rows and removes the dominated ones | [[1]](#ref-1) §5.5 |
+| [GF2](src/papilo/presolvers/GF2.hpp) | `gf2` | fixes variables determined by systems of parity (XOR) equations over GF(2) | based on the xor constraint handler of SCIP ([cons_xor.c](https://github.com/scipopt/scip/blob/master/src/scip/cons_xor.c)) |
+| [CliqueStrengthening](src/papilo/presolvers/CliqueStrengthening.hpp) | `cliquestrengthening` * | extends clique rows using the cliques of all rows (clique table) and removes the dominated ones | based on [[5]](#ref-5); see also [[1]](#ref-1) §5.5 |
+| [ImplIntDetection](src/papilo/presolvers/ImplIntDetection.hpp) | `implint` | detects implied integer variables | [[1]](#ref-1) §7.6 |
+| [DominatedCols](src/papilo/presolvers/DominatedCols.hpp) | `domcol` | fixes dominated columns | [[3]](#ref-3) §4, [[1]](#ref-1) §6.4 |
+| [DualInfer](src/papilo/presolvers/DualInfer.hpp) | `dualinfer` | propagates the dual problem and exploits complementary slackness | [[1]](#ref-1) §7.5 |
+| [Probing](src/papilo/presolvers/Probing.hpp) | `probing` | probes on binary variables and on cliques | [[2]](#ref-2), [[1]](#ref-1) §7.2, clique probing: [[6]](#ref-6) |
+| [FreeVarSubstitution](src/papilo/presolvers/FreeVarSubstitution.hpp) | `substitution` | substitutes free and implied free variables | [[1]](#ref-1) §4.5 |
+| [Sparsify](src/papilo/presolvers/Sparsify.hpp) | `sparsify` | cancels nonzeros by adding multiples of equations to other rows | [[1]](#ref-1) §5.3, [[7]](#ref-7) §3.1 |
+
+Section numbers of [1], [3] and [7] refer to the linked preprints.
+
+1. <a id="ref-1"></a>T. Achterberg, R. E. Bixby, Z. Gu, E. Rothberg, D. Weninger: *Presolve Reductions in Mixed Integer Programming*. INFORMS Journal on Computing 32(2), 2020. [doi](https://doi.org/10.1287/ijoc.2018.0857), [preprint](https://opus4.kobv.de/opus4-zib/files/6037/Presolve.pdf)
+2. <a id="ref-2"></a>M. W. P. Savelsbergh: *Preprocessing and Probing Techniques for Mixed Integer Programming Problems*. ORSA Journal on Computing 6(4), 1994. [doi](https://doi.org/10.1287/ijoc.6.4.445)
+3. <a id="ref-3"></a>G. Gamrath, T. Koch, A. Martin, M. Miltenberger, D. Weninger: *Progress in Presolving for Mixed Integer Programming*. Mathematical Programming Computation 7(4), 2015. [doi](https://doi.org/10.1007/s12532-015-0083-5), [preprint](https://opus4.kobv.de/opus4-zib/files/4253/ZR-13-48.pdf)
+4. <a id="ref-4"></a>T. Achterberg: *Constraint Integer Programming*. PhD thesis, TU Berlin, 2007. [doi](https://doi.org/10.14279/depositonce-1634), [pdf](https://opus4.kobv.de/opus4-zib/files/1112/Achterberg_Constraint_Integer_Programming.pdf)
+5. <a id="ref-5"></a>S. S. Brito, H. G. Santos: *Preprocessing and Cutting Planes with Conflict Graphs*. Computers & Operations Research 128, 2021. [doi](https://doi.org/10.1016/j.cor.2020.105176), [preprint](https://arxiv.org/abs/1909.07780)
+6. <a id="ref-6"></a>J. von Holly-Ponientzietz, A. Hoen, M. Turner, A. Gleixner: *Clique Probing for Mixed-Integer Programs*. 2025. [preprint](https://arxiv.org/abs/2512.17551)
+7. <a id="ref-7"></a>P. Gemander, W.-K. Chen, D. Weninger, L. Gottwald, A. Gleixner, A. Martin: *Two-row and two-column mixed-integer presolve using hashing-based pairing methods*. EURO Journal on Computational Optimization 8(3), 2020. [doi](https://doi.org/10.1007/s13675-020-00129-6), [preprint](https://optimization-online.org/wp-content/uploads/2019/09/7357.pdf)
+
 # Presolve parameters
 
 There are several parameters that can be adjusted to influence the behavior during presolving.
@@ -392,6 +430,13 @@ url =       {https://github.com/INFORMSJoC/2022.0171},
 
 Most of the presolve methods implemented in PaPILO are described in the paper "Presolve Reductions in Mixed Integer Programming" by Achterberg et al.
 which is available under https://opus4.kobv.de/opus4-zib/files/6037/Presolve.pdf.
+The publications for the individual presolve methods are listed in the section [Presolve methods](#presolve-methods).
+
+The main changes in PaPILO are also described in the release reports of the SCIP Optimization Suite since version 7:
+[7.0](https://optimization-online.org/2020/03/7705/),
+[8.0](https://arxiv.org/abs/2112.08872),
+[9.0](https://arxiv.org/abs/2402.17702) and
+[10.0](https://arxiv.org/abs/2511.18580).
 
 Some details on how PaPILO works internally are presented in a talk given during the SCIP workshop 2020 which has been recorded
 and is available under https://www.youtube.com/watch?v=JKAyyWXGeQM.

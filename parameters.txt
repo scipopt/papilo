@@ -265,9 +265,6 @@ cliquestrengthening.maxcliquerowsize = 256
 # maximal number of candidates for the extension of a clique row [Integer: [1,2147483647]]
 cliquestrengthening.maxcandidates = 512
 
-# maximal number of literals in the cliques of the conflict graph [Integer: [0,9223372036854775807]]
-cliquestrengthening.maxgraphsize = 10000000
-
 # maximal number of operations of a call [Integer: [0,9223372036854775807]]
 cliquestrengthening.maxwork = 5000000000
 
