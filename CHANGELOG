@@ -18,6 +18,7 @@ Performance improvements
 - VeriPB: adopted some breaking changes in the VeriPB 2.0 proof format
 - VeriPB: certify infeasibility detected by ParallelRowDetection, probing and trivial presolve
 - VeriPB: delete redundant, empty and derived temporary constraints as well as fixed variables from the proof
+- VeriPB: certify the reductions of CliqueStrengthening and disable CliqueMerging, whose proofs were not valid
 - VeriPB: use arbitrary precision integers (cpp_int) when writing coefficients and the objective to the proof
 
 - ParallelColDetection: detect parallel singleton columns, e.g., columns with equal coefficient and objective in a knapsack row (#115)

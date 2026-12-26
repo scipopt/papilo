@@ -36,6 +36,7 @@ enum class ArgumentType : int
    kSaturation = 5,
    kPropagation = 6,
    kRedundant = 7,
+   kClique = 8,
 };
 
 #endif

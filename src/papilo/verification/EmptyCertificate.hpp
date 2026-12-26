@@ -142,6 +142,12 @@ class EmptyCertificate : public CertificateInterface<REAL>
                         const Vec<int>& var_mapping, bool is_next_reduction_matrix_entry, ArgumentType argument ){};
 
    void
+   extend_clique( int row, const Vec<std::pair<int, REAL>>& newentries,
+                  const Vec<int>& containedrows,
+                  const Problem<REAL>& currentProblem,
+                  const Vec<int>& var_mapping ){};
+
+   void
    substitute( int col, int row, REAL old_obj_coeff, const Problem<REAL>& currentProblem, const Vec<int>& var_mapping, ArgumentType argument  ){};
 
    void

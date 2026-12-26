@@ -523,7 +523,7 @@ class Problem
 
    void extract_cliques(const ConstraintMatrix<REAL> &matrix, int row,
                        const Num<REAL> &num, const VariableDomains<REAL> &domains, CliqueTable &cliqueTable, bool use_left_side,
-                       double extraction_factor) {
+                       double extraction_factor) const {
       const int nCols = getNCols();
       auto flags = matrix.getRowFlags()[row];
 

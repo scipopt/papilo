@@ -2268,6 +2268,29 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
    certificate_interface->start_transaction();
 
+   // the extended clique must be derived before any clique row is removed
+   if( argument == ArgumentType::kClique &&
+       presolveOptions.verification_with_VeriPB )
+   {
+      int cliquerow = -1;
+      Vec<std::pair<int, REAL>> newentries;
+      Vec<int> containedrows;
+      for( auto iter = first; iter < last; ++iter )
+      {
+         if( iter->row >= 0 && iter->col >= 0 )
+         {
+            cliquerow = iter->row;
+            newentries.emplace_back( iter->col, iter->newval );
+         }
+         else if( iter->row >= 0 && iter->col == RowReduction::REDUNDANT &&
+                  !rflags[iter->row].test( RowFlag::kRedundant ) )
+            containedrows.push_back( iter->row );
+      }
+      certificate_interface->extend_clique( cliquerow, newentries,
+                                            containedrows, problem,
+                                            postsolve.origcol_mapping );
+   }
+
    for( auto iter = first; iter < last; ++iter )
    {
       const auto& reduction = *iter;

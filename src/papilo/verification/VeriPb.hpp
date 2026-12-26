@@ -654,6 +654,9 @@ class VeriPb : public CertificateInterface<REAL>
          skip_changing_rhs = UNKNOWN;
          return;
       }
+      // logged by extend_clique()
+      if( argument == ArgumentType::kClique )
+         return;
       next_constraint_id++;
       switch( argument )
       {
@@ -727,6 +730,9 @@ class VeriPb : public CertificateInterface<REAL>
          skip_changing_lhs = UNKNOWN;
          return;
       }
+      // logged by extend_clique()
+      if( argument == ArgumentType::kClique )
+         return;
       next_constraint_id++;
       switch( argument )
       {
@@ -1100,6 +1106,9 @@ class VeriPb : public CertificateInterface<REAL>
                         REAL lhs, REAL rhs, const Vec<String>& names,
                         const Vec<int>& var_mapping, bool is_next_reduction_matrix_entry, ArgumentType argument ) override
    {
+      // logged by extend_clique()
+      if( argument == ArgumentType::kClique )
+         return;
       // remove singleton variable from equation
       changed_entries_during_current_tsxs.emplace( col, cast_to_long( new_val ) );
       if( argument == ArgumentType::kAggregation )
@@ -1273,6 +1282,70 @@ class VeriPb : public CertificateInterface<REAL>
       else
       {
          assert( false );
+      }
+   }
+
+   /// The constraint that at most one literal of a clique is one is not
+   /// implied by reverse unit propagation. But its negation, that at least two
+   /// literals are one, implies for each literal that it is zero, as a literal
+   /// that is one propagates all others to zero. This only requires that each
+   /// pair of literals conflicts by unit propagation. A clique row is removed
+   /// with the same argument.
+   void
+   extend_clique( int row, const Vec<std::pair<int, REAL>>& newentries,
+                  const Vec<int>& containedrows,
+                  const Problem<REAL>& currentProblem,
+                  const Vec<int>& var_mapping ) override
+   {
+      if( status == -2 )
+         return;
+
+      if( row >= 0 )
+      {
+         const auto data =
+             currentProblem.getConstraintMatrix().getRowCoefficients( row );
+         const bool is_rhs = is_clique_rhs( row, currentProblem );
+
+         // the changed entries do not change the sign of a coefficient
+         Vec<String> negated_literals;
+         HashSet<int> cols{};
+         for( int i = 0; i < data.getLength(); ++i )
+         {
+            cols.insert( data.getIndices()[i] );
+            negated_literals.push_back( negated_clique_literal(
+                data.getIndices()[i], data.getValues()[i], is_rhs,
+                currentProblem, var_mapping ) );
+         }
+         for( const auto& entry : newentries )
+            if( cols.count( entry.first ) == 0 )
+               negated_literals.push_back(
+                   negated_clique_literal( entry.first, entry.second, is_rhs,
+                                           currentProblem, var_mapping ) );
+
+         proof_out << RED;
+         for( const String& literal : negated_literals )
+            proof_out << "1 " << literal << " ";
+         proof_out << ">= " << negated_literals.size() - 1;
+         log_clique_subproof( negated_literals );
+         next_constraint_id++;
+         proof_out << MOVE_LAST_CONS_TO_CORE;
+         const int new_id = next_constraint_id;
+
+         delete_clique_side( row, is_rhs, currentProblem, var_mapping );
+         ( is_rhs ? rhs_row_mapping : lhs_row_mapping )[row] = new_id;
+         scale_factor[row] = 1;
+      }
+
+      for( int contained : containedrows )
+      {
+         const bool is_rhs = is_clique_rhs( contained, currentProblem );
+         delete_clique_side( contained, is_rhs, currentProblem, var_mapping );
+         // the other side is redundant by the bounds of the variables
+         int& other =
+             ( is_rhs ? lhs_row_mapping : rhs_row_mapping )[contained];
+         if( other != UNKNOWN )
+            proof_out << DELETE_CONS << other << "\n";
+         other = UNKNOWN;
       }
    }
 
@@ -1843,6 +1916,9 @@ class VeriPb : public CertificateInterface<REAL>
    {
       if(status == -2)
          return;
+      // logged by extend_clique()
+      if( argument == ArgumentType::kClique )
+         return;
       assert( lhs_row_mapping[row] != UNKNOWN ||
               rhs_row_mapping[row] != UNKNOWN );
       if( lhs_row_mapping[row] != UNKNOWN )
@@ -2167,6 +2243,65 @@ class VeriPb : public CertificateInterface<REAL>
 
 
  private:
+   /// whether the right-hand side of a clique row gives the clique; the other
+   /// side is infinite or redundant by the bounds of the variables
+   bool
+   is_clique_rhs( int row, const Problem<REAL>& problem ) const
+   {
+      const auto& matrix = problem.getConstraintMatrix();
+      const RowFlags& rflags = matrix.getRowFlags()[row];
+      if( rflags.test( RowFlag::kRhsInf ) )
+         return false;
+      if( rflags.test( RowFlag::kLhsInf ) )
+         return true;
+      const auto data = matrix.getRowCoefficients( row );
+      REAL minactivity = 0;
+      for( int i = 0; i < data.getLength(); ++i )
+         if( data.getValues()[i] < 0 )
+            minactivity += data.getValues()[i];
+      return num.isFeasLE( matrix.getLeftHandSides()[row], minactivity );
+   }
+
+   /// the negation of the literal of a column in a clique row
+   String
+   negated_clique_literal( int col, const REAL& value, bool is_rhs,
+                           const Problem<REAL>& problem,
+                           const Vec<int>& var_mapping ) const
+   {
+      const String& name = problem.getVariableNames()[var_mapping[col]];
+      return ( value > 0 ) == is_rhs ? NEGATED + name : name;
+   }
+
+   /// logs the subproof that at most one literal of a clique is one
+   void
+   log_clique_subproof( const Vec<String>& negated_literals )
+   {
+      proof_out << " ; ; begin\n";
+      for( const String& literal : negated_literals )
+         proof_out << "\t" << RUP << "1 " << literal << " >= 1 ;\n";
+      proof_out << "\t" << RUP << ">= 1 ;\nend -1\n";
+      // the negated constraint and the steps of the subproof
+      next_constraint_id += (int)negated_literals.size() + 2;
+   }
+
+   /// removes the side of a clique row that gives the clique
+   void
+   delete_clique_side( int row, bool is_rhs, const Problem<REAL>& problem,
+                       const Vec<int>& var_mapping )
+   {
+      const auto data = problem.getConstraintMatrix().getRowCoefficients( row );
+      Vec<String> negated_literals;
+      for( int i = 0; i < data.getLength(); ++i )
+         negated_literals.push_back(
+             negated_clique_literal( data.getIndices()[i], data.getValues()[i],
+                                     is_rhs, problem, var_mapping ) );
+      int& id = ( is_rhs ? rhs_row_mapping : lhs_row_mapping )[row];
+      assert( id != UNKNOWN );
+      proof_out << DELETE_CONS << id;
+      log_clique_subproof( negated_literals );
+      id = UNKNOWN;
+   }
+
 
    PAPILO_NO_EXPORT
    REAL

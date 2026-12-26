@@ -28,9 +28,13 @@
 #include "papilo/core/ProblemBuilder.hpp"
 #include "papilo/external/catch/catch_amalgamated.hpp"
 #include "papilo/misc/ConflictGraph.hpp"
+#include "papilo/verification/VeriPb.hpp"
 
+#include <cstdio>
+#include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
 #include <tuple>
 
 using namespace papilo;
@@ -612,6 +616,50 @@ TEST_CASE( "clique-strengthening-greedy-adds-one-of-nonadjacent", "[presolve]" )
    for( int j = 0; j < 15; ++j )
       lockedcols.insert( j );
    REQUIRE( result.lockedcols == lockedcols );
+}
+
+TEST_CASE( "clique-strengthening-certificate", "[presolve]" )
+{
+   // x0 + x1 <= 1 is extended by 1 - x2 and contains the other two rows
+   Problem<double> problem =
+       setupProblem( 3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                          lessEqual( { { 0, 1.0 }, { 2, -1.0 } }, 0.0 ),
+                          lessEqual( { { 1, 1.0 }, { 2, -1.0 } }, 0.0 ) } );
+   problem.setName( "clique-strengthening-certificate.opb" );
+   Vec<String> names{ "a", "b", "c" };
+   problem.setVariableNames( names );
+
+   {
+      VeriPb<double> certificate{ problem, Num<double>{}, PresolveOptions{} };
+      certificate.extend_clique( 0, { { 2, -1.0 } }, { 1, 2 }, problem,
+                                 { 0, 1, 2 } );
+      REQUIRE( certificate.rhs_row_mapping == Vec<int>{ 9, -1, -1 } );
+      REQUIRE( certificate.lhs_row_mapping == Vec<int>{ -1, -1, -1 } );
+   }
+
+   std::ifstream file( "clique-strengthening-certificate.pbp" );
+   std::stringstream proof;
+   proof << file.rdbuf();
+   file.close();
+   std::remove( "clique-strengthening-certificate.pbp" );
+   REQUIRE( proof.str() == "red 1 ~a 1 ~b 1 c >= 2 ; ; begin\n"
+                           "\trup 1 ~a >= 1 ;\n"
+                           "\trup 1 ~b >= 1 ;\n"
+                           "\trup 1 c >= 1 ;\n"
+                           "\trup >= 1 ;\nend -1\n"
+                           "core id -1\n"
+                           "delc 1 ; ; begin\n"
+                           "\trup 1 ~a >= 1 ;\n"
+                           "\trup 1 ~b >= 1 ;\n"
+                           "\trup >= 1 ;\nend -1\n"
+                           "delc 2 ; ; begin\n"
+                           "\trup 1 ~a >= 1 ;\n"
+                           "\trup 1 c >= 1 ;\n"
+                           "\trup >= 1 ;\nend -1\n"
+                           "delc 3 ; ; begin\n"
+                           "\trup 1 ~b >= 1 ;\n"
+                           "\trup 1 c >= 1 ;\n"
+                           "\trup >= 1 ;\nend -1\n" );
 }
 
 TEST_CASE( "conflict-graph-extends-clique", "[presolve]" )

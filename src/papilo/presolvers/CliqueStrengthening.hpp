@@ -332,6 +332,7 @@ class CliqueStrengthening : public PresolveMethod<REAL>
       this->setName( "cliquestrengthening" );
       this->setTiming( PresolverTiming::kMedium );
       this->setType( PresolverType::kIntegralCols );
+      this->setArgument( ArgumentType::kClique );
       this->setEnabled( false );
    }
 
@@ -408,10 +409,11 @@ class CliqueStrengthening : public PresolveMethod<REAL>
    findCliqueRows( const Problem<REAL>& problem, const Num<REAL>& num,
                    CliqueRows& cliquerows, std::int64_t& work ) const;
 
-   /// adds the cliques of the clique table to the conflict graph, without the
+   /// adds the cliques of a clique table to the conflict graph, without the
    /// literals of columns that are removed from the table or not binary anymore
    void
-   buildConflictGraph( const Problem<REAL>& problem, ConflictGraph& graph,
+   buildConflictGraph( const Problem<REAL>& problem,
+                       const CliqueTable& cliquetable, ConflictGraph& graph,
                        std::int64_t& work ) const;
 
    /// adds the transaction that replaces clique row r by the clique of its
@@ -558,10 +560,10 @@ CliqueStrengthening<REAL>::findCliqueRows( const Problem<REAL>& problem,
 template <typename REAL>
 void
 CliqueStrengthening<REAL>::buildConflictGraph( const Problem<REAL>& problem,
+                                               const CliqueTable& cliquetable,
                                                ConflictGraph& graph,
                                                std::int64_t& work ) const
 {
-   const CliqueTable& cliquetable = problem.getCliqueTable();
    const int ncols = problem.getNCols();
 
    // the table is empty if it was not initialized
@@ -675,10 +677,6 @@ CliqueStrengthening<REAL>::execute( const Problem<REAL>& problem,
    nextended = 0;
    nremoved = 0;
 
-   // the changed rows would need a proof of their derivation
-   if( options.verification_with_VeriPB )
-      return PresolveStatus::kUnchanged;
-
    if( ++ncalls >= maxcalls )
       this->setEnabled( false );
 
@@ -692,7 +690,23 @@ CliqueStrengthening<REAL>::execute( const Problem<REAL>& problem,
    cliquerows.build( 2 * ncols, work );
 
    ConflictGraph graph( ncols );
-   buildConflictGraph( problem, graph, work );
+   if( options.verification_with_VeriPB )
+   {
+      // VeriPB must find the conflicts by propagating the current rows, but
+      // the rows of the clique table may have been changed since it was filled
+      const ConstraintMatrix<REAL>& matrix = problem.getConstraintMatrix();
+      CliqueTable cliquetable;
+      cliquetable.setNcols( ncols );
+      for( int row = 0; row < matrix.getNRows(); ++row )
+         for( bool use_left_side : { true, false } )
+            problem.extract_cliques( matrix, row, num,
+                                     problem.getVariableDomains(), cliquetable,
+                                     use_left_side,
+                                     options.clique_extraction_factor );
+      buildConflictGraph( problem, cliquetable, graph, work );
+   }
+   else
+      buildConflictGraph( problem, problem.getCliqueTable(), graph, work );
    graph.build( work );
 
    // a transaction for each row, as each extension and its removed rows are

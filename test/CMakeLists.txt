@@ -303,6 +303,7 @@ set(unit_tests
         "clique-strengthening-keeps-rows-that-fix"
         "clique-strengthening-greater-equal"
         "clique-strengthening-ranged-rows"
+        "clique-strengthening-certificate"
         "clique-strengthening-contained-row"
         "clique-strengthening-no-clique"
         "clique-strengthening-apply"

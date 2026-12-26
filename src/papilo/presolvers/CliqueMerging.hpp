@@ -220,6 +220,10 @@ CliqueMerging<REAL>::execute( const Problem<REAL>& problem,
 { 
    PresolveStatus result = PresolveStatus::kUnchanged;
 
+   // the extended cliques are not derived in the certificate
+   if( problemUpdate.getPresolveOptions().verification_with_VeriPB )
+      return result;
+
    const auto& matrix = problem.getConstraintMatrix();
 
    const auto lb = problem.getLowerBounds();

@@ -126,6 +126,16 @@ class CertificateInterface
                         const Vec<int>& var_mapping, bool is_next_reduction_matrix_entry,
                         ArgumentType argument ) = 0;
 
+   /// logs a transaction of CliqueStrengthening before it is applied: the
+   /// entries newentries (column and new value) turn the clique row row into
+   /// the sum of the literals of a larger clique, if row is not negative, and
+   /// the clique rows containedrows are removed
+   virtual void
+   extend_clique( int row, const Vec<std::pair<int, REAL>>& newentries,
+                  const Vec<int>& containedrows,
+                  const Problem<REAL>& currentProblem,
+                  const Vec<int>& var_mapping ) = 0;
+
    virtual void
    substitute( int col, int row, REAL old_obj_coeff, const Problem<REAL>& currentProblem, const Vec<int>& var_mapping, ArgumentType argument  ) = 0;
 
