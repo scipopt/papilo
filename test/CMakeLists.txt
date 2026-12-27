@@ -60,6 +60,7 @@ add_executable(unit_test TestMain.cpp
         papilo/presolve/SimplifyInequalitiesTest.cpp
         papilo/presolve/SparsifyTest.cpp
         papilo/presolve/CliqueMergingTest.cpp
+        papilo/presolve/CliqueStrengtheningTest.cpp
 
         ${BOOST_REQUIRED_TEST_FILES}
         ${PAPILOLIB_TEST_FILE})
@@ -81,6 +82,7 @@ set(unit_tests
         "happy-path-aggregate-free-column"
         "presolve-activity-is-updated-correctly-huge-values"
         "dual-fix-is-rejected-after-bound-change-in-same-round"
+        "transaction-makes-space-for-new-entries"
 
         #ProblemUpdate
         "trivial-presolve-empty-row"
@@ -236,6 +238,22 @@ set(unit_tests
         #CliqueMerging
         "clique-merging-basic"
         "clique-merging-cover"
+
+        #CliqueStrengthening
+        "clique-strengthening-edges"
+        "clique-strengthening-conflicts-of-other-rows"
+        "clique-strengthening-complemented-literal"
+        "clique-strengthening-keeps-rows-that-fix"
+        "clique-strengthening-greater-equal"
+        "clique-strengthening-contained-row"
+        "clique-strengthening-no-clique"
+        "clique-strengthening-apply"
+        "clique-strengthening-overlapping-cliques-apply"
+        "clique-strengthening-large-extension-apply"
+        "clique-strengthening-greedy-adds-one-of-nonadjacent"
+        "conflict-graph-extends-clique"
+        "conflict-graph-greedy-skips-nonadjacent"
+        "clique-rows-contained"
 
         ${PAPILOLIB_TESTS}
         ${BOOST_REQUIRED_TESTS}
