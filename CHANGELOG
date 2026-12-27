@@ -5,6 +5,7 @@
 Fixed bugs
 ----------
 
+- Postsolve: keep dual solution, reduced costs and basis status if a variable is also at its old bound when reverting a bound change to avoid infinite dual values after FixContinuous (#112)
 
 @section RN303 PaPILO 3.0.3
 

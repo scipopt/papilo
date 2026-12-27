@@ -980,6 +980,10 @@ Postsolve<REAL>::apply_var_bound_change_forced_by_column_in_original_solution(
                                         old_value );
 
 
+   // if bound change is within feasible tolerance now further changes are needed
+   if( ! was_infinity && num.isFeasEq( old_value, originalSolution.primal[col] ) )
+      return;
+
    const REAL reduced_costs = originalSolution.reducedCosts[col];
    bool changes_neg_reduced_costs =
        ! isLowerBound && num.isFeasLT( reduced_costs, 0 );
