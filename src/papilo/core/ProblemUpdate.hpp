@@ -2090,9 +2090,9 @@ ProblemUpdate<REAL>::strengthenClique( const Reduction<REAL>* first,
    assert( cliquerow != -1 );
 
    if( presolveOptions.verification_with_VeriPB )
-      certificate_interface->extend_clique(
-          newentries.empty() ? -1 : cliquerow, newentries, containedrows,
-          problem, postsolve.origcol_mapping );
+      certificate_interface->extend_clique( cliquerow, newentries,
+                                            containedrows, problem,
+                                            postsolve.origcol_mapping );
 
    // a new entry of a column in the row does not change the sign
    const bool isrhs = problem.isCliqueRhs( cliquerow, num );

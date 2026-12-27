@@ -128,8 +128,9 @@ class CertificateInterface
 
    /// logs a transaction of CliqueStrengthening before it is applied: the
    /// entries newentries (column and new value) turn the clique row row into
-   /// the sum of the literals of a larger clique, if row is not negative, and
-   /// the clique rows containedrows are removed
+   /// the sum of the literals of a larger clique, or the row does not change if
+   /// there are none, and the clique rows containedrows, which this clique
+   /// contains, are removed
    virtual void
    extend_clique( int row, const Vec<std::pair<int, REAL>>& newentries,
                   const Vec<int>& containedrows,

@@ -1285,12 +1285,11 @@ class VeriPb : public CertificateInterface<REAL>
       }
    }
 
-   /// The constraint that at most one literal of a clique is one is not
-   /// implied by reverse unit propagation. But its negation, that at least two
-   /// literals are one, implies for each literal that it is zero, as a literal
-   /// that is one propagates all others to zero. This only requires that each
-   /// pair of literals conflicts by unit propagation. A clique row is removed
-   /// with the same argument.
+   /// The negation of the extended clique says that at least two of its literals
+   /// are one. A new literal that is one propagates all other literals to zero,
+   /// hence each new literal is zero by reverse unit propagation. Then two
+   /// literals of the clique row are one, and adding the clique row gives a
+   /// contradiction. A clique row in the extended clique is implied by it.
    void
    extend_clique( int row, const Vec<std::pair<int, REAL>>& newentries,
                   const Vec<int>& containedrows,
@@ -1300,49 +1299,78 @@ class VeriPb : public CertificateInterface<REAL>
       if( status == -2 )
          return;
 
-      if( row >= 0 )
+      const bool is_rhs = currentProblem.isCliqueRhs( row, num );
+      int& clique_id = ( is_rhs ? rhs_row_mapping : lhs_row_mapping )[row];
+      assert( clique_id != UNKNOWN );
+      // whether the constraint clique_id is the sum of the literals
+      bool is_normalized = true;
+
+      if( !newentries.empty() )
       {
          const auto data =
              currentProblem.getConstraintMatrix().getRowCoefficients( row );
-         const bool is_rhs = currentProblem.isCliqueRhs( row, num );
 
-         // the changed entries do not change the sign of a coefficient
-         Vec<String> negated_literals;
+         Vec<String> literals;
          HashSet<int> cols{};
          for( int i = 0; i < data.getLength(); ++i )
          {
             cols.insert( data.getIndices()[i] );
-            negated_literals.push_back( negated_clique_literal(
+            literals.push_back( negated_clique_literal(
                 data.getIndices()[i], data.getValues()[i], is_rhs,
                 currentProblem, var_mapping ) );
          }
+         const std::size_t nold = literals.size();
          for( const auto& entry : newentries )
             if( cols.count( entry.first ) == 0 )
-               negated_literals.push_back(
+               literals.push_back(
                    negated_clique_literal( entry.first, entry.second, is_rhs,
                                            currentProblem, var_mapping ) );
 
          proof_out << RED;
-         for( const String& literal : negated_literals )
+         for( const String& literal : literals )
             proof_out << "1 " << literal << " ";
-         proof_out << ">= " << negated_literals.size() - 1;
-         log_clique_subproof( negated_literals );
-         next_constraint_id++;
+         proof_out << ">= " << literals.size() - 1 << " ; ; begin\n";
+         const int negation_id = ++next_constraint_id;
+         for( std::size_t i = nold; i < literals.size(); ++i )
+            proof_out << "\t" << RUP << "1 " << literals[i] << " >= 1 ;\n";
+         // the two smallest weights of the clique row exceed its side, hence
+         // the second smallest one as multiplier gives a contradiction
+         const long multiplier =
+             clique_weights( row, currentProblem ).second_smallest;
+         proof_out << "\t" << POL << negation_id;
+         for( std::size_t i = nold; i < literals.size(); ++i )
+            proof_out << " " << ++next_constraint_id << " +";
+         if( multiplier != 1 )
+            proof_out << " " << multiplier << " *";
+         proof_out << " " << clique_id << " +\nend -1\n";
+         next_constraint_id += 2;
          proof_out << MOVE_LAST_CONS_TO_CORE;
-         const int new_id = next_constraint_id;
 
-         delete_clique_side( row, is_rhs, currentProblem, var_mapping );
-         ( is_rhs ? rhs_row_mapping : lhs_row_mapping )[row] = new_id;
+         const int new_id = next_constraint_id;
+         delete_contained_clique( row, clique_id, new_id, currentProblem );
+         clique_id = new_id;
          scale_factor[row] = 1;
       }
+      else
+         is_normalized = clique_weights( row, currentProblem ).largest == 1;
 
       for( int contained : containedrows )
       {
-         const bool is_rhs = currentProblem.isCliqueRhs( contained, num );
-         delete_clique_side( contained, is_rhs, currentProblem, var_mapping );
+         const bool contained_is_rhs =
+             currentProblem.isCliqueRhs( contained, num );
+         int& contained_id = ( contained_is_rhs ? rhs_row_mapping
+                                                : lhs_row_mapping )[contained];
+         if( is_normalized )
+            delete_contained_clique( contained, contained_id, clique_id,
+                                     currentProblem );
+         else
+            delete_clique_by_propagation( contained, contained_id,
+                                          contained_is_rhs, currentProblem,
+                                          var_mapping );
+         contained_id = UNKNOWN;
          // the other side is redundant by the bounds of the variables
          int& other =
-             ( is_rhs ? lhs_row_mapping : rhs_row_mapping )[contained];
+             ( contained_is_rhs ? lhs_row_mapping : rhs_row_mapping )[contained];
          if( other != UNKNOWN )
             proof_out << DELETE_CONS << other << "\n";
          other = UNKNOWN;
@@ -2253,36 +2281,74 @@ class VeriPb : public CertificateInterface<REAL>
       return ( value > 0 ) == is_rhs ? NEGATED + name : name;
    }
 
-   /// logs the subproof that at most one literal of a clique is one
-   void
-   log_clique_subproof( const Vec<String>& negated_literals )
+   struct CliqueWeights
    {
-      proof_out << " ; ; begin\n";
-      for( const String& literal : negated_literals )
-         proof_out << "\t" << RUP << "1 " << literal << " >= 1 ;\n";
-      proof_out << "\t" << RUP << ">= 1 ;\nend -1\n";
-      // the negated constraint and the steps of the subproof
-      next_constraint_id += (int)negated_literals.size() + 2;
-   }
+      long second_smallest;
+      long largest;
+   };
 
-   /// removes the side of a clique row that gives the clique
-   void
-   delete_clique_side( int row, bool is_rhs, const Problem<REAL>& problem,
-                       const Vec<int>& var_mapping )
+   /// absolute values of the coefficients of a clique row in the proof
+   CliqueWeights
+   clique_weights( int row, const Problem<REAL>& problem )
    {
       const auto data = problem.getConstraintMatrix().getRowCoefficients( row );
-      Vec<String> negated_literals;
+      assert( data.getLength() >= 2 );
+      long smallest = std::numeric_limits<long>::max();
+      CliqueWeights weights{ smallest, 0 };
       for( int i = 0; i < data.getLength(); ++i )
-         negated_literals.push_back(
-             negated_clique_literal( data.getIndices()[i], data.getValues()[i],
-                                     is_rhs, problem, var_mapping ) );
-      int& id = ( is_rhs ? rhs_row_mapping : lhs_row_mapping )[row];
-      assert( id != UNKNOWN );
-      proof_out << DELETE_CONS << id;
-      log_clique_subproof( negated_literals );
-      id = UNKNOWN;
+      {
+         const long weight = cast_to_long( REAL( abs( data.getValues()[i] ) ) *
+                                           scale_factor[row] );
+         weights.largest = std::max( weights.largest, weight );
+         if( weight < smallest )
+         {
+            weights.second_smallest = smallest;
+            smallest = weight;
+         }
+         else if( weight < weights.second_smallest )
+            weights.second_smallest = weight;
+      }
+      return weights;
    }
 
+   /// deletes the constraint id of a clique row that is contained in the
+   /// clique given by the constraint clique_id with coefficients one. No weight
+   /// of the clique row exceeds its side, hence the largest one as multiplier
+   /// gives a contradiction to the negation
+   void
+   delete_contained_clique( int row, int id, int clique_id,
+                            const Problem<REAL>& problem )
+   {
+      assert( id != UNKNOWN );
+      const long multiplier = clique_weights( row, problem ).largest;
+      proof_out << DELETE_CONS << id << " ; ; begin\n\t" << POL << clique_id;
+      if( multiplier != 1 )
+         proof_out << " " << multiplier << " *";
+      proof_out << " -1 +\nend -1\n";
+      next_constraint_id += 2;
+   }
+
+   /// deletes the constraint id of a clique row by showing that each literal
+   /// is zero if two of them are one; each pair of literals must conflict by
+   /// unit propagation
+   void
+   delete_clique_by_propagation( int row, int id, bool is_rhs,
+                                 const Problem<REAL>& problem,
+                                 const Vec<int>& var_mapping )
+   {
+      assert( id != UNKNOWN );
+      const auto data = problem.getConstraintMatrix().getRowCoefficients( row );
+      proof_out << DELETE_CONS << id << " ; ; begin\n";
+      for( int i = 0; i < data.getLength(); ++i )
+         proof_out << "\t" << RUP << "1 "
+                   << negated_clique_literal( data.getIndices()[i],
+                                              data.getValues()[i], is_rhs,
+                                              problem, var_mapping )
+                   << " >= 1 ;\n";
+      proof_out << "\t" << RUP << ">= 1 ;\nend -1\n";
+      // the negated constraint and the steps of the subproof
+      next_constraint_id += data.getLength() + 2;
+   }
 
    PAPILO_NO_EXPORT
    REAL

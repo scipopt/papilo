@@ -728,7 +728,7 @@ TEST_CASE( "clique-strengthening-certificate", "[presolve]" )
       VeriPb<double> certificate{ problem, Num<double>{}, PresolveOptions{} };
       certificate.extend_clique( 0, { { 2, -1.0 } }, { 1, 2 }, problem,
                                  { 0, 1, 2 } );
-      REQUIRE( certificate.rhs_row_mapping == Vec<int>{ 9, -1, -1 } );
+      REQUIRE( certificate.rhs_row_mapping == Vec<int>{ 7, -1, -1 } );
       REQUIRE( certificate.lhs_row_mapping == Vec<int>{ -1, -1, -1 } );
    }
 
@@ -738,23 +738,12 @@ TEST_CASE( "clique-strengthening-certificate", "[presolve]" )
    file.close();
    std::remove( "clique-strengthening-certificate.pbp" );
    REQUIRE( proof.str() == "red 1 ~a 1 ~b 1 c >= 2 ; ; begin\n"
-                           "\trup 1 ~a >= 1 ;\n"
-                           "\trup 1 ~b >= 1 ;\n"
                            "\trup 1 c >= 1 ;\n"
-                           "\trup >= 1 ;\nend -1\n"
+                           "\tpol 4 5 + 1 +\nend -1\n"
                            "core id -1\n"
-                           "delc 1 ; ; begin\n"
-                           "\trup 1 ~a >= 1 ;\n"
-                           "\trup 1 ~b >= 1 ;\n"
-                           "\trup >= 1 ;\nend -1\n"
-                           "delc 2 ; ; begin\n"
-                           "\trup 1 ~a >= 1 ;\n"
-                           "\trup 1 c >= 1 ;\n"
-                           "\trup >= 1 ;\nend -1\n"
-                           "delc 3 ; ; begin\n"
-                           "\trup 1 ~b >= 1 ;\n"
-                           "\trup 1 c >= 1 ;\n"
-                           "\trup >= 1 ;\nend -1\n" );
+                           "delc 1 ; ; begin\n\tpol 7 -1 +\nend -1\n"
+                           "delc 2 ; ; begin\n\tpol 7 -1 +\nend -1\n"
+                           "delc 3 ; ; begin\n\tpol 7 -1 +\nend -1\n" );
 }
 
 TEST_CASE( "conflict-graph-extends-clique", "[presolve]" )
