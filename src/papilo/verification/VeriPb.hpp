@@ -1304,7 +1304,7 @@ class VeriPb : public CertificateInterface<REAL>
       {
          const auto data =
              currentProblem.getConstraintMatrix().getRowCoefficients( row );
-         const bool is_rhs = is_clique_rhs( row, currentProblem );
+         const bool is_rhs = currentProblem.isCliqueRhs( row, num );
 
          // the changed entries do not change the sign of a coefficient
          Vec<String> negated_literals;
@@ -1338,7 +1338,7 @@ class VeriPb : public CertificateInterface<REAL>
 
       for( int contained : containedrows )
       {
-         const bool is_rhs = is_clique_rhs( contained, currentProblem );
+         const bool is_rhs = currentProblem.isCliqueRhs( contained, num );
          delete_clique_side( contained, is_rhs, currentProblem, var_mapping );
          // the other side is redundant by the bounds of the variables
          int& other =
@@ -2243,25 +2243,6 @@ class VeriPb : public CertificateInterface<REAL>
 
 
  private:
-   /// whether the right-hand side of a clique row gives the clique; the other
-   /// side is infinite or redundant by the bounds of the variables
-   bool
-   is_clique_rhs( int row, const Problem<REAL>& problem ) const
-   {
-      const auto& matrix = problem.getConstraintMatrix();
-      const RowFlags& rflags = matrix.getRowFlags()[row];
-      if( rflags.test( RowFlag::kRhsInf ) )
-         return false;
-      if( rflags.test( RowFlag::kLhsInf ) )
-         return true;
-      const auto data = matrix.getRowCoefficients( row );
-      REAL minactivity = 0;
-      for( int i = 0; i < data.getLength(); ++i )
-         if( data.getValues()[i] < 0 )
-            minactivity += data.getValues()[i];
-      return num.isFeasLE( matrix.getLeftHandSides()[row], minactivity );
-   }
-
    /// the negation of the literal of a column in a clique row
    String
    negated_clique_literal( int col, const REAL& value, bool is_rhs,

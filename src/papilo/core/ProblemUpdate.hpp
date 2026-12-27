@@ -460,6 +460,13 @@ class ProblemUpdate
    checkTransactionConflicts( const Reduction<REAL>* first,
                               const Reduction<REAL>* last );
 
+   /// logs a transaction of CliqueStrengthening in the certificate and stores
+   /// the strengthened clique for the clique table; must be called before the
+   /// transaction is applied
+   void
+   strengthenClique( const Reduction<REAL>* first,
+                     const Reduction<REAL>* last );
+
    /// returns true if the given transaction was applied and false otherwise
    ApplyResult
    applyTransaction( const Reduction<REAL>* first,
@@ -1138,6 +1145,9 @@ ProblemUpdate<REAL>::flush( bool reset_changed_activities )
 
    // apply outstanding coefficient change
    flushChangedCoeffs();
+
+   // no presolver uses the clique table now
+   problem.update_CliqueTable();
 
    // remove all singleton rows after applying the coefficient changes
    if( !singletonRows.empty() )
@@ -2054,6 +2064,58 @@ ProblemUpdate<REAL>::removeEmptyColumns()
 }
 
 template <typename REAL>
+void
+ProblemUpdate<REAL>::strengthenClique( const Reduction<REAL>* first,
+                                       const Reduction<REAL>* last )
+{
+   const Vec<RowFlags>& rflags = problem.getRowFlags();
+   const int ncols = problem.getNCols();
+   int cliquerow = -1;
+   Vec<std::pair<int, REAL>> newentries;
+   Vec<int> containedrows;
+
+   for( const Reduction<REAL>* iter = first; iter != last; ++iter )
+   {
+      if( iter->row < 0 )
+         continue;
+      // the clique row is locked before the clique rows it contains
+      if( iter->col == RowReduction::LOCKED && cliquerow == -1 )
+         cliquerow = iter->row;
+      else if( iter->col >= 0 )
+         newentries.emplace_back( iter->col, iter->newval );
+      else if( iter->col == RowReduction::REDUNDANT &&
+               !rflags[iter->row].test( RowFlag::kRedundant ) )
+         containedrows.push_back( iter->row );
+   }
+   assert( cliquerow != -1 );
+
+   if( presolveOptions.verification_with_VeriPB )
+      certificate_interface->extend_clique(
+          newentries.empty() ? -1 : cliquerow, newentries, containedrows,
+          problem, postsolve.origcol_mapping );
+
+   // a new entry of a column in the row does not change the sign
+   const bool isrhs = problem.isCliqueRhs( cliquerow, num );
+   const auto rowvec =
+       problem.getConstraintMatrix().getRowCoefficients( cliquerow );
+   const int* indices = rowvec.getIndices();
+   const int length = rowvec.getLength();
+   Vec<int> literals;
+   auto addLiteral = [&]( int col, const REAL& val )
+   {
+      literals.push_back( ( val > 0 ) == isrhs ? posLit( col, ncols )
+                                               : negLit( col, ncols ) );
+   };
+   for( int k = 0; k < length; ++k )
+      addLiteral( indices[k], rowvec.getValues()[k] );
+   for( const auto& entry : newentries )
+      if( !std::binary_search( indices, indices + length, entry.first ) )
+         addLiteral( entry.first, entry.second );
+   problem.notify_CliqueTable_about_strengthened_clique( literals, cliquerow,
+                                                         containedrows );
+}
+
+template <typename REAL>
 bool
 ProblemUpdate<REAL>::makeSpaceForNewEntries( const Reduction<REAL>* first,
                                              const Reduction<REAL>* last,
@@ -2268,28 +2330,10 @@ ProblemUpdate<REAL>::applyTransaction( const Reduction<REAL>* first,
 
    certificate_interface->start_transaction();
 
-   // the extended clique must be derived before any clique row is removed
-   if( argument == ArgumentType::kClique &&
-       presolveOptions.verification_with_VeriPB )
-   {
-      int cliquerow = -1;
-      Vec<std::pair<int, REAL>> newentries;
-      Vec<int> containedrows;
-      for( auto iter = first; iter < last; ++iter )
-      {
-         if( iter->row >= 0 && iter->col >= 0 )
-         {
-            cliquerow = iter->row;
-            newentries.emplace_back( iter->col, iter->newval );
-         }
-         else if( iter->row >= 0 && iter->col == RowReduction::REDUNDANT &&
-                  !rflags[iter->row].test( RowFlag::kRedundant ) )
-            containedrows.push_back( iter->row );
-      }
-      certificate_interface->extend_clique( cliquerow, newentries,
-                                            containedrows, problem,
-                                            postsolve.origcol_mapping );
-   }
+   // log the strengthened clique and store it for the clique table before any
+   // clique row changes
+   if( argument == ArgumentType::kClique )
+      strengthenClique( first, last );
 
    for( auto iter = first; iter < last; ++iter )
    {

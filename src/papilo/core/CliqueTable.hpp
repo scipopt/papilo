@@ -316,6 +316,99 @@ namespace papilo {
          hasLitwise = false;
       }
 
+      /* Store that the given row is now the given clique, and that the cliques of
+       * this row and of the rows in contained may be contained in it. The clique
+       * table does not change until applyStrengthenedCliques() is called. */
+      void
+      addStrengthenedClique(const Vec<int> &clique, const int row, const Vec<int> &contained) {
+         assert(!clique.empty());
+         const int index = strengthened.nVectors();
+         strengthened.add(clique);
+         strengthened_rows.push_back(row);
+         replaced_rows.emplace_back(row, index);
+         for (const int r: contained)
+            replaced_rows.emplace_back(r, index);
+      }
+
+      /* Add the stored strengthened cliques and remove the cliques they replace,
+       * i.e., the cliques of the stored rows that are contained in them. Other
+       * cliques of these rows are kept. This changes the indices of the cliques. */
+      void
+      applyStrengthenedCliques() {
+         const int nstrengthened = strengthened.nVectors();
+         if (nstrengthened == 0)
+            return;
+
+         std::sort(replaced_rows.begin(), replaced_rows.end());
+
+         // the cliques in the table that may be contained in a strengthened clique
+         std::vector<std::pair<int, int>> candidates;
+         for (int cl = 0; cl < nCliques(); ++cl) {
+            const int row = corresponding_rows[cl];
+            if (row == -1)
+               continue;
+            for (auto it = std::lower_bound(replaced_rows.begin(), replaced_rows.end(),
+                                            std::make_pair(row, 0));
+                 it != replaced_rows.end() && it->first == row; ++it)
+               candidates.emplace_back(it->second, cl);
+         }
+         std::sort(candidates.begin(), candidates.end());
+
+         std::vector<char> replaced(nCliques(), 0);
+         std::vector<char> strengthened_type(nstrengthened, 'L');
+         std::vector<int> mark(2 * static_cast<size_t>(n), -1);
+         int marked = -1;
+         for (const auto &candidate: candidates) {
+            const int index = candidate.first;
+            const int cl = candidate.second;
+            if (marked != index) {
+               for (const int lit: strengthened[index])
+                  mark[lit] = index;
+               marked = index;
+            }
+            bool contained = true;
+            bool has_removed_column = false;
+            for (const int lit: cliques[cl]) {
+               if (isColumnRemoved(varFromLit(lit, n).first))
+                  has_removed_column = true;
+               else if (mark[lit] != index) {
+                  contained = false;
+                  break;
+               }
+            }
+            if (!contained)
+               continue;
+            replaced[cl] = 1;
+            // a literal of the contained clique is true, hence also one of the strengthened clique
+            if (type[cl] == 'E' && !has_removed_column)
+               strengthened_type[index] = 'E';
+         }
+
+         VectorList new_cliques;
+         std::vector<char> new_type;
+         std::vector<int> new_rows;
+         auto append = [&](const Span<const int> clique, const char clique_type, const int row) {
+            new_cliques.add(Vec<int>(clique.begin(), clique.end()));
+            new_type.push_back(clique_type);
+            new_rows.push_back(row);
+         };
+         for (int cl = 0; cl < nCliques(); ++cl)
+            if (!replaced[cl])
+               append(cliques[cl], type[cl], corresponding_rows[cl]);
+         for (int index = 0; index < nstrengthened; ++index)
+            append(strengthened[index], strengthened_type[index], strengthened_rows[index]);
+         new_cliques.setMaxValue(2 * n);
+
+         cliques = std::move(new_cliques);
+         type = std::move(new_type);
+         corresponding_rows = std::move(new_rows);
+         strengthened = VectorList();
+         strengthened_rows.clear();
+         replaced_rows.clear();
+         hasLitwise = false;
+         constructLitWiseRepr();
+      }
+
       /* Construct literal wise representation */
       void
       constructLitWiseRepr() {
@@ -330,6 +423,7 @@ namespace papilo {
       compress(const std::pair<Vec<int>, Vec<int> >::first_type &row_mapping,
                const std::pair<Vec<int>, Vec<int> >::first_type &col_mapping,
                const bool full = false) {
+         applyStrengthenedCliques();
          assert(corresponding_rows.size() == static_cast<size_t>(nCliques()));
          assert(type.size() == static_cast<size_t>(nCliques()));
          assert(cliques.nVectors() == nCliques());
@@ -373,6 +467,9 @@ namespace papilo {
       std::vector<int> corresponding_rows;
       std::vector<char> removed_cols; //< columns removed from the clique table (dropped in the next compress)
       VectorList literals; //< literal repr
+      VectorList strengthened; //< cliques to be added by applyStrengthenedCliques()
+      std::vector<int> strengthened_rows; //< corresponding rows of the cliques in strengthened
+      std::vector<std::pair<int, int>> replaced_rows; //< (row, index in strengthened) of the rows whose cliques may be replaced
       int n = 0; //< number of columns
       bool hasLitwise = false; //< is the literal wise repr valid?
    };

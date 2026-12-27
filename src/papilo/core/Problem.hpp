@@ -237,6 +237,46 @@ class Problem
       clique_table.removeColumn( col );
    }
 
+   /// notify the clique table that a clique row is now the clique of the given
+   /// literals, and that this clique contains the clique rows containedrows,
+   /// which are removed; the table changes in update_CliqueTable()
+   void
+   notify_CliqueTable_about_strengthened_clique( const Vec<int>& literals,
+                                                 int row,
+                                                 const Vec<int>& containedrows )
+   {
+      if( clique_table.nCliques() == 0 || clique_table.ncols() != getNCols() )
+         return;
+      clique_table.addStrengthenedClique( literals, row, containedrows );
+   }
+
+   /// replace the cliques in the clique table by the strengthened cliques that
+   /// contain them; must not be called while presolvers use the clique table
+   void
+   update_CliqueTable()
+   {
+      clique_table.applyStrengthenedCliques();
+   }
+
+   /// whether the right-hand side of a clique row gives the clique; the other
+   /// side is infinite or redundant by the bounds of the variables
+   bool
+   isCliqueRhs( int row, const Num<REAL>& num ) const
+   {
+      const RowFlags& rflags = constraintMatrix.getRowFlags()[row];
+      if( rflags.test( RowFlag::kRhsInf ) )
+         return false;
+      if( rflags.test( RowFlag::kLhsInf ) )
+         return true;
+      const auto data = constraintMatrix.getRowCoefficients( row );
+      REAL minactivity = 0;
+      for( int i = 0; i < data.getLength(); ++i )
+         if( data.getValues()[i] < 0 )
+            minactivity += data.getValues()[i];
+      return num.isFeasLE( constraintMatrix.getLeftHandSides()[row],
+                           minactivity );
+   }
+
 
    /// set constraint matrix
    void

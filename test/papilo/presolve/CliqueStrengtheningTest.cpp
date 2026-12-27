@@ -618,6 +618,101 @@ TEST_CASE( "clique-strengthening-greedy-adds-one-of-nonadjacent", "[presolve]" )
    REQUIRE( result.lockedcols == lockedcols );
 }
 
+TEST_CASE( "clique-table-strengthened-cliques", "[presolve]" )
+{
+   const int n = 5;
+   CliqueTable table;
+   table.setNcols( n );
+   table.add( { 0, 1 }, false, 0 );
+   table.add( { 0, 2 }, true, 1 );
+   table.add( { 1, 2 }, false, 2 );
+   // another clique of row 2 and the clique of another row
+   table.add( { 2, 3 }, false, 2 );
+   table.add( { 0, 1 }, false, 3 );
+   table.constructLitWiseRepr();
+
+   table.addStrengthenedClique( { 0, 1, 2, negLit( 4, n ) }, 0, { 1, 2 } );
+   REQUIRE( table.nCliques() == 5 );
+   table.applyStrengthenedCliques();
+
+   auto clique = [&]( int c )
+   {
+      const auto span = table.getClique( c );
+      return std::vector<int>( span.begin(), span.end() );
+   };
+   REQUIRE( table.nCliques() == 3 );
+   REQUIRE( clique( 0 ) == std::vector<int>{ 2, 3 } );
+   REQUIRE( table.get_corresponding_row( 0 ) == 2 );
+   REQUIRE( clique( 1 ) == std::vector<int>{ 0, 1 } );
+   REQUIRE( table.get_corresponding_row( 1 ) == 3 );
+   REQUIRE( clique( 2 ) == std::vector<int>{ 0, 1, 2, negLit( 4, n ) } );
+   REQUIRE( table.get_corresponding_row( 2 ) == 0 );
+   // a literal of the contained clique {0, 2} is true
+   REQUIRE( !table.cliqueIsEqual( 0 ) );
+   REQUIRE( !table.cliqueIsEqual( 1 ) );
+   REQUIRE( table.cliqueIsEqual( 2 ) );
+   const auto cliques = table.getLit( negLit( 4, n ) );
+   REQUIRE( std::vector<int>( cliques.begin(), cliques.end() ) ==
+            std::vector<int>{ 2 } );
+
+   table.applyStrengthenedCliques();
+   REQUIRE( table.nCliques() == 3 );
+
+   // the equation is not valid if a literal of the clique is outdated
+   table.setCliqueEqual( 1 );
+   table.removeColumn( 1 );
+   table.addStrengthenedClique( { 0, 3 }, 3, {} );
+   table.applyStrengthenedCliques();
+   REQUIRE( table.nCliques() == 3 );
+   REQUIRE( clique( 2 ) == std::vector<int>{ 0, 3 } );
+   REQUIRE( !table.cliqueIsEqual( 2 ) );
+}
+
+TEST_CASE( "clique-strengthening-updates-clique-table", "[presolve]" )
+{
+   // the triangle with the complemented literal; the third row is ranged and
+   // gives the clique by its left-hand side
+   Problem<double> problem =
+       setupProblem( 3, { lessEqual( { { 0, 1.0 }, { 1, 1.0 } }, 1.0 ),
+                          lessEqual( { { 0, 1.0 }, { 2, -1.0 } }, 0.0 ),
+                          Row{ { { 1, -1.0 }, { 2, 1.0 } }, 0.0, 1.0, false,
+                               false } } );
+   problem.recomputeAllActivities();
+   REQUIRE( problem.getCliqueTable().nCliques() == 3 );
+
+   CliqueStrengthening<double> presolvingMethod{};
+   Num<double> num{};
+   Message msg{};
+   double time = 0.0;
+   Timer t{ time };
+   Statistics statistics{};
+   PresolveOptions presolveOptions{};
+   PostsolveStorage<double> postsolve =
+       PostsolveStorage<double>( problem, num, presolveOptions );
+   ProblemUpdate<double> problemUpdate( problem, postsolve, statistics,
+                                        presolveOptions, num, msg );
+   Reductions<double> reductions{};
+   int cause = -1;
+   REQUIRE( presolvingMethod.execute( problem, problemUpdate, num, reductions,
+                                      t, cause ) == PresolveStatus::kReduced );
+   REQUIRE( reductions.getTransactions().size() == 1 );
+   const auto& transaction = reductions.getTransactions()[0];
+   REQUIRE( problemUpdate.applyTransaction(
+                reductions.getReductions().data() + transaction.start,
+                reductions.getReductions().data() + transaction.end,
+                presolvingMethod.getArgument() ) == ApplyResult::kApplied );
+
+   // the clique table changes when the reductions are flushed
+   const CliqueTable& table = problem.getCliqueTable();
+   REQUIRE( table.nCliques() == 3 );
+   problemUpdate.flush( true );
+   REQUIRE( table.nCliques() == 1 );
+   const auto clique = table.getClique( 0 );
+   REQUIRE( std::set<int>( clique.begin(), clique.end() ) ==
+            std::set<int>{ 0, 1, negLit( 2, 3 ) } );
+   REQUIRE( table.get_corresponding_row( 0 ) == 0 );
+}
+
 TEST_CASE( "clique-strengthening-certificate", "[presolve]" )
 {
    // x0 + x1 <= 1 is extended by 1 - x2 and contains the other two rows

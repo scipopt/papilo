@@ -304,6 +304,8 @@ set(unit_tests
         "clique-strengthening-greater-equal"
         "clique-strengthening-ranged-rows"
         "clique-strengthening-certificate"
+        "clique-strengthening-updates-clique-table"
+        "clique-table-strengthened-cliques"
         "clique-strengthening-contained-row"
         "clique-strengthening-no-clique"
         "clique-strengthening-apply"
