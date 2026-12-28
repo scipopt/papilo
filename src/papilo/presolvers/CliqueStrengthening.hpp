@@ -333,7 +333,6 @@ class CliqueStrengthening : public PresolveMethod<REAL>
       this->setTiming( PresolverTiming::kMedium );
       this->setType( PresolverType::kIntegralCols );
       this->setArgument( ArgumentType::kClique );
-      this->setEnabled( false );
    }
 
    void

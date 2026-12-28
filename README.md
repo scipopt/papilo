@@ -279,7 +279,7 @@ The name is the prefix of the parameters of the presolver, e.g. `probing.enabled
 | [SimpleSubstitution](src/papilo/presolvers/SimpleSubstitution.hpp) | `doubletoneq` | aggregates variables in equations with two variables | [[4]](#ref-4) §10.1.1 |
 | [CliqueMerging](src/papilo/presolvers/CliqueMerging.hpp) | `cliquemerging` * | **deprecated**, use CliqueStrengthening instead; extends set packing rows and removes the dominated ones | [[1]](#ref-1) §5.5 |
 | [GF2](src/papilo/presolvers/GF2.hpp) | `gf2` | fixes variables determined by systems of parity (XOR) equations over GF(2) | based on the xor constraint handler of SCIP ([cons_xor.c](https://github.com/scipopt/scip/blob/master/src/scip/cons_xor.c)) |
-| [CliqueStrengthening](src/papilo/presolvers/CliqueStrengthening.hpp) | `cliquestrengthening` * | extends clique rows using the cliques of all rows (clique table) and removes the dominated ones | based on [[5]](#ref-5); see also [[1]](#ref-1) §5.5 |
+| [CliqueStrengthening](src/papilo/presolvers/CliqueStrengthening.hpp) | `cliquestrengthening` | extends clique rows using the cliques of all rows (clique table) and removes the dominated ones | based on [[5]](#ref-5); see also [[1]](#ref-1) §5.5 |
 | [ImplIntDetection](src/papilo/presolvers/ImplIntDetection.hpp) | `implint` | detects implied integer variables | [[1]](#ref-1) §7.6 |
 | [DominatedCols](src/papilo/presolvers/DominatedCols.hpp) | `domcol` | fixes dominated columns | [[3]](#ref-3) §4, [[1]](#ref-1) §6.4 |
 | [DualInfer](src/papilo/presolvers/DualInfer.hpp) | `dualinfer` | propagates the dual problem and exploits complementary slackness | [[1]](#ref-1) §7.5 |

@@ -9,7 +9,7 @@ Features
 - new Presolver GF2 (PAPILO_API_VERSION 13)
 - CliqueTable: store the cliques of the problem, including cliques extracted from knapsack constraints, and use them in Probing and CliqueProbing (PAPILO_API_VERSION 15)
 - CliqueProbing: detect substitutions for non-binary variables (PAPILO_API_VERSION 15)
-- new Presolver CliqueStrengthening (disabled by default): extends clique rows using the cliques of the CliqueTable and removes dominated ones (PAPILO_API_VERSION 16)
+- new Presolver CliqueStrengthening: extends clique rows using the cliques of the CliqueTable and removes dominated ones (PAPILO_API_VERSION 16)
 
 Performance improvements
 ------------------------
@@ -48,7 +48,7 @@ Interface changes
 ### New parameters with default values
 
 - coefftightening.mincoefimprovement = 1e-06: minimal absolute decrease of a coefficient such that coefficient strengthening is applied (PAPILO_API_VERSION 14)
-- cliquestrengthening.enabled = 0: is presolver cliquestrengthening enabled (PAPILO_API_VERSION 16)
+- cliquestrengthening.enabled = 1: is presolver cliquestrengthening enabled (PAPILO_API_VERSION 16)
 - cliquestrengthening.maxcliquerowsize = 256: maximal length of a clique row to be extended (PAPILO_API_VERSION 16)
 - cliquestrengthening.maxcandidates = 512: maximal number of candidates for the extension of a clique row (PAPILO_API_VERSION 16)
 - cliquestrengthening.maxwork = 5000000000: maximal number of operations of a call (PAPILO_API_VERSION 16)

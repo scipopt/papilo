@@ -272,4 +272,4 @@ cliquestrengthening.maxwork = 5000000000
 cliquestrengthening.maxcalls = 1
 
 # Is presolver cliquestrengthening enabled [Boolean: {0,1}]
-cliquestrengthening.enabled = 0
+cliquestrengthening.enabled = 1
